@@ -1,0 +1,6 @@
+{
+  "name": "OLIVE",
+  "description": "Global social lounge connecting people worldwide in themed voice and chat rooms.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
