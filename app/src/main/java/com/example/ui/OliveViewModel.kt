@@ -2,9 +2,18 @@ package com.example.ui
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.example.data.AddContactResult
+import com.example.data.RealBackendRepository
 import com.example.data.SampleData
+import com.example.model.AnimeAvatar
 import com.example.model.ChatMessage
+import com.example.model.FriendRequestState
+import com.example.model.GameType
 import com.example.model.LoungeNotification
+import com.example.model.MessageType
+import com.example.model.PrivacySettings
+import com.example.model.RelationshipLevel
+import com.example.model.ReportReason
 import com.example.model.Room
 import com.example.model.User
 import com.example.ui.components.OliveTab
@@ -15,26 +24,68 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
 data class OliveUiState(
-  val currentTab: OliveTab = OliveTab.HOME,
+  val currentTab: OliveTab = OliveTab.CHATS,
+  val currentUser: User = SampleData.defaultUser,
+  val isLoggedIn: Boolean = false,
   val activeLiveRoom: Room? = null,
   val activeChatUser: User? = null,
   val selectedUserDetail: User? = null,
-  val onlineUsers: List<User> = SampleData.onlineUsers,
-  val besties: List<User> = SampleData.besties,
-  val rooms: List<Room> = SampleData.rooms,
-  val chats: Map<String, List<ChatMessage>> = SampleData.initialChats,
-  val notifications: List<LoungeNotification> = SampleData.initialNotifications,
+  val activeGameType: GameType? = null,
+  val onlineUsers: List<User> = emptyList(),
+  val besties: List<User> = emptyList(),
+  val friends: List<User> = emptyList(), // Eligible mutual contacts
+  val pendingContacts: List<User> = emptyList(), // Saved contacts awaiting mutual confirmation
+  val isContactsPermissionGranted: Boolean = true,
+  val isAddContactDialogOpen: Boolean = false,
+  val addContactPhoneInput: String = "",
+  val addContactFeedback: String? = null,
+  val pendingRequests: List<User> = emptyList(),
+  val blockedUsers: List<User> = emptyList(),
+  val rooms: List<Room> = emptyList(),
+  val chats: Map<String, List<ChatMessage>> = emptyMap(),
+  val notifications: List<LoungeNotification> = emptyList(),
+  val privacySettings: PrivacySettings = PrivacySettings(),
   val isCreateRoomDialogOpen: Boolean = false,
   val isJoinRoomDialogOpen: Boolean = false,
+  val isQrScannerOpen: Boolean = false,
+  val isMyQrCodeOpen: Boolean = false,
+  val activeRoomForQr: Room? = null,
   val isEcoDialogOpen: Boolean = false,
   val isNotificationsSheetOpen: Boolean = false,
   val isDarkTheme: Boolean = false,
   val snackbarMessage: String? = null,
+  // Section 3: Phone Number Search state
+  val isPhoneSearchOpen: Boolean = false,
+  val phoneSearchQuery: String = "",
+  val phoneSearchResult: User? = null,
+  val phoneSearchNotFound: Boolean = false,
+  val isSearchingPhone: Boolean = false,
+  // Chat actions
+  val replyingToMessage: ChatMessage? = null,
+  val editingMessage: ChatMessage? = null,
+  val isForwardDialogOpen: Boolean = false,
+  val messageToForward: ChatMessage? = null,
+  // Reports
+  val isReportDialogOpen: Boolean = false,
+  val reportingTargetUser: User? = null,
+  val reportingMessageId: String? = null,
+  // Account switcher for multi-account testing
+  val isSwitchAccountDialogOpen: Boolean = false,
+  val registeredAccounts: List<User> = emptyList(),
 )
 
 class OliveViewModel : ViewModel() {
   private val _uiState = MutableStateFlow(OliveUiState())
   val uiState: StateFlow<OliveUiState> = _uiState.asStateFlow()
+
+  init {
+    // Observe backend registered accounts
+    viewModelScope.launch {
+      RealBackendRepository.registeredAccounts.collect { accounts ->
+        _uiState.update { it.copy(registeredAccounts = accounts.values.toList()) }
+      }
+    }
+  }
 
   fun selectTab(tab: OliveTab) {
     _uiState.update {
@@ -42,10 +93,319 @@ class OliveViewModel : ViewModel() {
         currentTab = tab,
         activeLiveRoom = null,
         activeChatUser = null,
+        activeGameType = null,
       )
     }
   }
 
+  // --- Auth Flow ---
+  fun handleLoginSuccess(user: User) {
+    RealBackendRepository.registerAccount(user)
+    _uiState.update {
+      it.copy(
+        currentUser = user,
+        isLoggedIn = true,
+        currentTab = OliveTab.CHATS,
+        snackbarMessage = "Welcome to OLIVE, ${user.name}! 🌿",
+      )
+    }
+    refreshUserData(user.id)
+  }
+
+  fun logout() {
+    _uiState.update {
+      it.copy(
+        currentUser = SampleData.defaultUser,
+        isLoggedIn = false,
+        activeLiveRoom = null,
+        activeChatUser = null,
+        activeGameType = null,
+        friends = emptyList(),
+        besties = emptyList(),
+        pendingRequests = emptyList(),
+        chats = emptyMap(),
+        rooms = emptyList(),
+        snackbarMessage = "Logged out successfully",
+      )
+    }
+  }
+
+  // Switch between registered accounts (e.g. testing Ali, Sara, or self)
+  fun switchAccount(user: User) {
+    _uiState.update {
+      it.copy(
+        currentUser = user,
+        isLoggedIn = true,
+        activeLiveRoom = null,
+        activeChatUser = null,
+        activeGameType = null,
+        isSwitchAccountDialogOpen = false,
+        snackbarMessage = "Switched active account to ${user.name} (${user.phone})",
+      )
+    }
+    refreshUserData(user.id)
+  }
+
+  fun setSwitchAccountDialogOpen(isOpen: Boolean) {
+    _uiState.update { it.copy(isSwitchAccountDialogOpen = isOpen) }
+  }
+
+  // Refresh user data from authoritative backend
+  fun refreshUserData(userId: String) {
+    val mutualContacts = RealBackendRepository.getEligibleContactsFor(userId)
+    val pendingContacts = RealBackendRepository.getPendingMutualContactsFor(userId)
+    val besties = mutualContacts.filter { it.relationshipLevel == RelationshipLevel.BESTIE }
+    val requests = RealBackendRepository.getPendingRequestsFor(userId)
+    val blocked = RealBackendRepository.getBlockedUsers(userId)
+    val rooms = RealBackendRepository.getRoomsForUser(userId)
+    val permissionGranted = RealBackendRepository.isContactsPermissionGranted(userId)
+
+    // Load conversations only for authorized mutual contacts
+    val chatsMap = mutableMapOf<String, List<ChatMessage>>()
+    mutualContacts.forEach { contact ->
+      chatsMap[contact.id] = RealBackendRepository.getMessagesForConversation(userId, contact.id)
+    }
+
+    _uiState.update { state ->
+      state.copy(
+        friends = mutualContacts,
+        pendingContacts = pendingContacts,
+        besties = besties,
+        pendingRequests = requests,
+        blockedUsers = blocked,
+        rooms = rooms,
+        chats = chatsMap,
+        onlineUsers = mutualContacts.filter { it.isOnline },
+        isContactsPermissionGranted = permissionGranted,
+      )
+    }
+  }
+
+  // --- PRD Section 7, 8, 9: Add Contact Flow ---
+  fun openAddContactDialog() {
+    _uiState.update {
+      it.copy(
+        isAddContactDialogOpen = true,
+        addContactPhoneInput = "",
+        addContactFeedback = null,
+      )
+    }
+  }
+
+  fun closeAddContactDialog() {
+    _uiState.update {
+      it.copy(
+        isAddContactDialogOpen = false,
+        addContactPhoneInput = "",
+        addContactFeedback = null,
+      )
+    }
+  }
+
+  fun addContactByPhone(inputPhone: String) {
+    val currentUserId = _uiState.value.currentUser.id
+    val result = RealBackendRepository.addContactByPhone(currentUserId, inputPhone)
+    when (result) {
+      is AddContactResult.MutualUnlocked -> {
+        _uiState.update {
+          it.copy(
+            isAddContactDialogOpen = false,
+            snackbarMessage = "Mutual contact verified! ${result.user.name} is now available to chat.",
+          )
+        }
+      }
+      is AddContactResult.SavedNotMutualYet -> {
+        _uiState.update {
+          it.copy(
+            isAddContactDialogOpen = false,
+            snackbarMessage = "Contact saved. This person isn't available for chat yet.",
+          )
+        }
+      }
+      is AddContactResult.NotRegistered -> {
+        _uiState.update {
+          it.copy(
+            addContactFeedback = "This phone number isn't registered on the app.",
+            snackbarMessage = "This phone number isn't registered on the app.",
+          )
+        }
+      }
+      is AddContactResult.SelfPhone -> {
+        _uiState.update {
+          it.copy(
+            addContactFeedback = "You cannot add your own phone number.",
+            snackbarMessage = "You cannot add your own phone number.",
+          )
+        }
+      }
+      is AddContactResult.AlreadySaved -> {
+        _uiState.update {
+          it.copy(
+            addContactFeedback = "This contact is already in your address book.",
+            snackbarMessage = "Contact already saved.",
+          )
+        }
+      }
+      is AddContactResult.Blocked -> {
+        _uiState.update {
+          it.copy(
+            addContactFeedback = "Unable to add contact.",
+            snackbarMessage = "Unable to add contact.",
+          )
+        }
+      }
+      is AddContactResult.Error -> {
+        _uiState.update {
+          it.copy(
+            addContactFeedback = result.message,
+            snackbarMessage = result.message,
+          )
+        }
+      }
+    }
+    refreshUserData(currentUserId)
+  }
+
+  fun setContactsPermission(granted: Boolean) {
+    val currentUserId = _uiState.value.currentUser.id
+    RealBackendRepository.setContactsPermission(currentUserId, granted)
+    _uiState.update {
+      it.copy(
+        isContactsPermissionGranted = granted,
+        snackbarMessage = if (granted) "Contacts access enabled. Private matching active." else "Contacts access disabled.",
+      )
+    }
+    refreshUserData(currentUserId)
+  }
+
+  // --- Section 3: Find Someone Using Phone Number ---
+  fun openPhoneSearchDialog() {
+    _uiState.update {
+      it.copy(
+        isPhoneSearchOpen = true,
+        phoneSearchQuery = "",
+        phoneSearchResult = null,
+        phoneSearchNotFound = false,
+      )
+    }
+  }
+
+  fun closePhoneSearchDialog() {
+    _uiState.update {
+      it.copy(
+        isPhoneSearchOpen = false,
+        phoneSearchQuery = "",
+        phoneSearchResult = null,
+        phoneSearchNotFound = false,
+      )
+    }
+  }
+
+  /**
+   * Authoritative phone search:
+   * Strictly returns registered account matching phone number.
+   * If not registered -> "No account found for this phone number."
+   * NEVER creates a fake placeholder profile!
+   */
+  fun searchUserByPhone(inputPhone: String) {
+    val currentUserId = _uiState.value.currentUser.id
+    val result = RealBackendRepository.searchByPhone(currentUserId, inputPhone)
+    _uiState.update {
+      it.copy(
+        phoneSearchQuery = inputPhone,
+        phoneSearchResult = result,
+        phoneSearchNotFound = result == null,
+      )
+    }
+  }
+
+  fun sendFriendRequestFromSearch(targetUser: User) {
+    val currentUserId = _uiState.value.currentUser.id
+    val (success, message) = RealBackendRepository.sendFriendRequest(currentUserId, targetUser.id)
+    _uiState.update {
+      it.copy(
+        isPhoneSearchOpen = false,
+        phoneSearchResult = null,
+        snackbarMessage = message,
+      )
+    }
+    refreshUserData(currentUserId)
+  }
+
+  fun addFriendByInput(input: String) {
+    val clean = input.trim()
+    val currentUserId = _uiState.value.currentUser.id
+
+    // Check if input is phone number
+    if (clean.any { it.isDigit() }) {
+      val found = RealBackendRepository.searchByPhone(currentUserId, clean)
+      if (found != null) {
+        sendFriendRequestFromSearch(found)
+        return
+      } else {
+        _uiState.update { it.copy(snackbarMessage = "No account found for this phone number.") }
+        return
+      }
+    }
+
+    // Check by username
+    val cleanUsername = if (clean.startsWith("@")) clean.lowercase() else "@${clean.lowercase()}"
+    val match = RealBackendRepository.registeredAccounts.value.values.firstOrNull {
+      it.username.equals(cleanUsername, ignoreCase = true) && it.id != currentUserId
+    }
+    if (match != null) {
+      val (success, message) = RealBackendRepository.sendFriendRequest(currentUserId, match.id)
+      _uiState.update { it.copy(snackbarMessage = message) }
+      refreshUserData(currentUserId)
+    } else {
+      _uiState.update { it.copy(snackbarMessage = "No registered account found with username $cleanUsername.") }
+    }
+  }
+
+  // --- Friends Management ---
+  fun acceptFriendRequest(user: User) {
+    val currentUserId = _uiState.value.currentUser.id
+    RealBackendRepository.acceptFriendRequest(currentUserId, user.id)
+    _uiState.update { it.copy(snackbarMessage = "Added ${user.name} as a friend! 🎉") }
+    refreshUserData(currentUserId)
+  }
+
+  fun rejectFriendRequest(user: User) {
+    val currentUserId = _uiState.value.currentUser.id
+    RealBackendRepository.declineFriendRequest(currentUserId, user.id)
+    _uiState.update { it.copy(snackbarMessage = "Declined friend request") }
+    refreshUserData(currentUserId)
+  }
+
+  fun removeFriend(user: User) {
+    val currentUserId = _uiState.value.currentUser.id
+    RealBackendRepository.removeFriend(currentUserId, user.id)
+    _uiState.update { it.copy(snackbarMessage = "Removed ${user.name} from friends") }
+    refreshUserData(currentUserId)
+  }
+
+  fun updateRelationshipLevel(user: User, level: RelationshipLevel) {
+    val currentUserId = _uiState.value.currentUser.id
+    RealBackendRepository.updateRelationship(currentUserId, user.id, level)
+    _uiState.update { it.copy(snackbarMessage = "Updated ${user.name} relationship to ${level.label}") }
+    refreshUserData(currentUserId)
+  }
+
+  fun blockUser(user: User) {
+    val currentUserId = _uiState.value.currentUser.id
+    RealBackendRepository.blockUser(currentUserId, user.id)
+    _uiState.update { it.copy(snackbarMessage = "Blocked ${user.name}") }
+    refreshUserData(currentUserId)
+  }
+
+  fun unblockUser(user: User) {
+    val currentUserId = _uiState.value.currentUser.id
+    RealBackendRepository.unblockUser(currentUserId, user.id)
+    _uiState.update { it.copy(snackbarMessage = "Unblocked ${user.name}") }
+    refreshUserData(currentUserId)
+  }
+
+  // --- Rooms & Authoritative PIN Codes ---
   fun openRoom(room: Room) {
     _uiState.update { it.copy(activeLiveRoom = room) }
   }
@@ -54,41 +414,451 @@ class OliveViewModel : ViewModel() {
     _uiState.update { it.copy(activeLiveRoom = null) }
   }
 
+  fun setCreateRoomDialogOpen(isOpen: Boolean) {
+    _uiState.update { it.copy(isCreateRoomDialogOpen = isOpen) }
+  }
+
+  fun setJoinRoomDialogOpen(isOpen: Boolean) {
+    _uiState.update { it.copy(isJoinRoomDialogOpen = isOpen) }
+  }
+
+  fun createRoom(newRoom: Room) {
+    val host = _uiState.value.currentUser
+    val created = RealBackendRepository.createRoom(
+      hostUser = host,
+      title = newRoom.title,
+      maxMembers = newRoom.maxMembers,
+      description = newRoom.description,
+      tags = newRoom.tags,
+    )
+    _uiState.update { state ->
+      state.copy(
+        rooms = listOf(created) + state.rooms,
+        activeLiveRoom = created,
+        isCreateRoomDialogOpen = false,
+        snackbarMessage = "Created room with 6-digit PIN #${created.secretCode}! 🎙️",
+      )
+    }
+  }
+
+  fun joinRoomWithCode(code: String) {
+    val currentUserId = _uiState.value.currentUser.id
+    val (room, message) = RealBackendRepository.joinRoomByCode(currentUserId, code)
+    if (room != null) {
+      _uiState.update { state ->
+        val updatedRooms = if (state.rooms.none { it.id == room.id }) listOf(room) + state.rooms else state.rooms
+        state.copy(
+          activeLiveRoom = room,
+          rooms = updatedRooms,
+          isJoinRoomDialogOpen = false,
+          snackbarMessage = message,
+        )
+      }
+    } else {
+      _uiState.update { it.copy(snackbarMessage = message) }
+    }
+  }
+
+  fun openRoomQr(room: Room) {
+    _uiState.update { it.copy(activeRoomForQr = room) }
+  }
+
+  fun closeRoomQr() {
+    _uiState.update { it.copy(activeRoomForQr = null) }
+  }
+
+  fun regenerateRoomCode(room: Room) {
+    val newPin = RealBackendRepository.regenerateRoomCode(room.id)
+    _uiState.update { state ->
+      val updatedRooms = state.rooms.map {
+        if (it.id == room.id) it.copy(secretCode = newPin, qrToken = "olive_room_qr_$newPin") else it
+      }
+      val updatedActive = if (state.activeRoomForQr?.id == room.id) {
+        state.activeRoomForQr.copy(secretCode = newPin, qrToken = "olive_room_qr_$newPin")
+      } else state.activeRoomForQr
+
+      state.copy(
+        rooms = updatedRooms,
+        activeRoomForQr = updatedActive,
+        snackbarMessage = "Regenerated 6-digit PIN: $newPin",
+      )
+    }
+  }
+
+  fun toggleRoomCodeDisable(room: Room) {
+    val newState = RealBackendRepository.toggleDisableRoomCode(room.id)
+    _uiState.update { state ->
+      val updatedRooms = state.rooms.map {
+        if (it.id == room.id) it.copy(isCodeDisabled = newState) else it
+      }
+      val updatedActive = if (state.activeRoomForQr?.id == room.id) {
+        state.activeRoomForQr.copy(isCodeDisabled = newState)
+      } else state.activeRoomForQr
+
+      state.copy(
+        rooms = updatedRooms,
+        activeRoomForQr = updatedActive,
+        snackbarMessage = if (newState) "Code disabled" else "Code re-enabled",
+      )
+    }
+  }
+
+  // --- QR Scanner & Personal QR ---
+  fun openQrScanner() {
+    _uiState.update { it.copy(isQrScannerOpen = true) }
+  }
+
+  fun closeQrScanner() {
+    _uiState.update { it.copy(isQrScannerOpen = false) }
+  }
+
+  fun openMyQrCode() {
+    _uiState.update { it.copy(isMyQrCodeOpen = true) }
+  }
+
+  fun closeMyQrCode() {
+    _uiState.update { it.copy(isMyQrCodeOpen = false) }
+  }
+
+  fun handleQrScanResult(scannedData: String) {
+    _uiState.update { it.copy(isQrScannerOpen = false) }
+    when {
+      scannedData.length == 6 && scannedData.all { it.isDigit() } -> {
+        joinRoomWithCode(scannedData)
+      }
+      scannedData.contains("room", ignoreCase = true) -> {
+        val pin = scannedData.filter { it.isDigit() }.takeLast(6)
+        if (pin.isNotEmpty()) joinRoomWithCode(pin) else {
+          _uiState.update { it.copy(snackbarMessage = "Scanned room code: $scannedData") }
+        }
+      }
+      scannedData.startsWith("olive_user_") -> {
+        val targetId = scannedData.removePrefix("olive_user_")
+        val target = RealBackendRepository.registeredAccounts.value[targetId]
+        if (target != null) {
+          sendFriendRequestFromSearch(target)
+        } else {
+          _uiState.update { it.copy(snackbarMessage = "Scanned user token: $scannedData") }
+        }
+      }
+      else -> {
+        _uiState.update { it.copy(snackbarMessage = "Scanned token: $scannedData") }
+      }
+    }
+  }
+
+  // --- Real Direct Chat ---
   fun openChat(user: User) {
+    val currentUserId = _uiState.value.currentUser.id
+    val isAuthorized = RealBackendRepository.isChatAuthorized(currentUserId, user.id)
+    if (!isAuthorized) {
+      _uiState.update {
+        it.copy(snackbarMessage = "This person isn't available for chat yet. Mutual contact required.")
+      }
+      return
+    }
+
+    val messages = RealBackendRepository.getMessagesForConversation(currentUserId, user.id)
     _uiState.update {
+      val updatedChats = it.chats.toMutableMap()
+      updatedChats[user.id] = messages
       it.copy(
         activeChatUser = user,
-        currentTab = OliveTab.CHAT,
+        currentTab = OliveTab.CHATS,
         selectedUserDetail = null,
+        activeGameType = null,
+        chats = updatedChats,
       )
     }
   }
 
   fun closeChat() {
-    _uiState.update { it.copy(activeChatUser = null) }
+    _uiState.update {
+      it.copy(
+        activeChatUser = null,
+        replyingToMessage = null,
+        editingMessage = null,
+      )
+    }
+  }
+
+  fun sendMessage(user: User, text: String) {
+    val sender = _uiState.value.currentUser
+    val reply = _uiState.value.replyingToMessage
+    val editing = _uiState.value.editingMessage
+
+    if (editing != null) {
+      RealBackendRepository.editMessage(sender.id, user.id, editing.id, text)
+      _uiState.update { it.copy(editingMessage = null) }
+      refreshConversation(user.id)
+    } else {
+      val (success, message) = RealBackendRepository.sendMessage(
+        sender = sender,
+        recipientId = user.id,
+        text = text,
+        messageType = MessageType.TEXT,
+        replyToText = reply?.text,
+        replyToSender = reply?.senderName,
+      )
+      _uiState.update { it.copy(replyingToMessage = null) }
+      if (!success) {
+        _uiState.update { it.copy(snackbarMessage = message) }
+      } else {
+        refreshConversation(user.id)
+      }
+    }
+  }
+
+  fun sendMediaMessage(
+    user: User,
+    type: MessageType,
+    text: String,
+    mediaUrl: String? = null,
+    fileName: String? = null,
+    fileSize: String? = null,
+    audioDurationSec: Int = 0,
+    voiceDurationSec: Int = 0,
+    gameType: String? = null,
+  ) {
+    val sender = _uiState.value.currentUser
+    val (success, message) = RealBackendRepository.sendMessage(
+      sender = sender,
+      recipientId = user.id,
+      text = text,
+      messageType = type,
+      mediaUrl = mediaUrl,
+      fileName = fileName,
+      fileSize = fileSize,
+      audioDurationSec = audioDurationSec,
+      voiceDurationSec = voiceDurationSec,
+      gameType = gameType,
+    )
+    if (!success) {
+      _uiState.update { it.copy(snackbarMessage = message) }
+    } else {
+      refreshConversation(user.id)
+    }
+  }
+
+  private fun refreshConversation(userId: String) {
+    val currentUserId = _uiState.value.currentUser.id
+    val messages = RealBackendRepository.getMessagesForConversation(currentUserId, userId)
+    _uiState.update { state ->
+      val updatedChats = state.chats.toMutableMap()
+      updatedChats[userId] = messages
+      state.copy(chats = updatedChats)
+    }
+  }
+
+  fun reactToMessage(userId: String, messageId: String, emoji: String) {
+    val currentUserId = _uiState.value.currentUser.id
+    RealBackendRepository.reactToMessage(currentUserId, userId, messageId, emoji)
+    refreshConversation(userId)
+  }
+
+  fun setReplyToMessage(message: ChatMessage?) {
+    _uiState.update { it.copy(replyingToMessage = message, editingMessage = null) }
+  }
+
+  fun startEditMessage(message: ChatMessage) {
+    _uiState.update { it.copy(editingMessage = message, replyingToMessage = null) }
+  }
+
+  fun cancelEditOrReply() {
+    _uiState.update { it.copy(editingMessage = null, replyingToMessage = null) }
+  }
+
+  fun editMessage(user: User, messageId: String, newText: String) {
+    val currentUserId = _uiState.value.currentUser.id
+    RealBackendRepository.editMessage(currentUserId, user.id, messageId, newText)
+    refreshConversation(user.id)
+    _uiState.update { it.copy(editingMessage = null, snackbarMessage = "Message updated") }
+  }
+
+  fun deleteMessage(userId: String, messageId: String, forEveryone: Boolean) {
+    val currentUserId = _uiState.value.currentUser.id
+    RealBackendRepository.deleteMessage(currentUserId, userId, messageId, forEveryone)
+    refreshConversation(userId)
+    _uiState.update {
+      it.copy(snackbarMessage = if (forEveryone) "Deleted for everyone" else "Deleted for you")
+    }
+  }
+
+  fun clearChatHistory(targetUser: User) {
+    val currentUserId = _uiState.value.currentUser.id
+    RealBackendRepository.clearChat(currentUserId, targetUser.id)
+    refreshConversation(targetUser.id)
+    _uiState.update { it.copy(snackbarMessage = "Chat cleared") }
+  }
+
+  fun openForwardDialog(message: ChatMessage) {
+    _uiState.update { it.copy(isForwardDialogOpen = true, messageToForward = message) }
+  }
+
+  fun closeForwardDialog() {
+    _uiState.update { it.copy(isForwardDialogOpen = false, messageToForward = null) }
+  }
+
+  fun forwardMessageToFriend(friend: User) {
+    val msg = _uiState.value.messageToForward ?: return
+    val sender = _uiState.value.currentUser
+    RealBackendRepository.sendMessage(
+      sender = sender,
+      recipientId = friend.id,
+      text = msg.text,
+      messageType = msg.messageType,
+      mediaUrl = msg.mediaUrl,
+      fileName = msg.fileName,
+      fileSize = msg.fileSize,
+      audioDurationSec = msg.audioDurationSec,
+      voiceDurationSec = msg.voiceDurationSec,
+    )
+    _uiState.update {
+      it.copy(
+        isForwardDialogOpen = false,
+        messageToForward = null,
+        snackbarMessage = "Forwarded message to ${friend.name}",
+      )
+    }
+    refreshConversation(friend.id)
+  }
+
+  // --- Reports & Moderation ---
+  fun openReportDialog(targetUser: User?, messageId: String?) {
+    _uiState.update {
+      it.copy(
+        isReportDialogOpen = true,
+        reportingTargetUser = targetUser,
+        reportingMessageId = messageId,
+      )
+    }
+  }
+
+  fun closeReportDialog() {
+    _uiState.update {
+      it.copy(
+        isReportDialogOpen = false,
+        reportingTargetUser = null,
+        reportingMessageId = null,
+      )
+    }
+  }
+
+  fun submitReport(reason: ReportReason, details: String) {
+    val currentUserId = _uiState.value.currentUser.id
+    val msg = RealBackendRepository.submitReport(
+      reporterUserId = currentUserId,
+      reportedUserId = _uiState.value.reportingTargetUser?.id,
+      messageId = _uiState.value.reportingMessageId,
+      reason = reason,
+      details = details,
+    )
+    _uiState.update {
+      it.copy(
+        isReportDialogOpen = false,
+        reportingTargetUser = null,
+        reportingMessageId = null,
+        snackbarMessage = msg,
+      )
+    }
+  }
+
+  // --- Games Engine ---
+  fun launchGame(gameType: GameType) {
+    _uiState.update {
+      it.copy(
+        activeGameType = gameType,
+        activeChatUser = null,
+        activeLiveRoom = null,
+      )
+    }
+  }
+
+  fun exitGame() {
+    _uiState.update { it.copy(activeGameType = null) }
+  }
+
+  fun sendGameReaction(emoji: String) {
+    _uiState.update { it.copy(snackbarMessage = "Game reaction sent: $emoji") }
+  }
+
+  // --- Profile & Anime Avatars ---
+  fun updateAvatar(avatar: AnimeAvatar) {
+    val current = _uiState.value.currentUser
+    val updated = current.copy(
+      avatarUrl = avatar.avatarUrl,
+      animeAvatarCategory = avatar.category,
+    )
+    RealBackendRepository.updateUserProfile(
+      userId = current.id,
+      username = current.username,
+      bio = current.bio,
+      avatar = avatar,
+      privacySettings = current.privacySettings,
+    )
+    _uiState.update { state ->
+      state.copy(
+        currentUser = updated,
+        snackbarMessage = "Changed anime persona to ${avatar.name} (${avatar.category})! 🌸",
+      )
+    }
+  }
+
+  fun updateProfileDetails(username: String, bio: String, avatar: AnimeAvatar) {
+    val current = _uiState.value.currentUser
+    val cleanUsername = if (username.startsWith("@")) username else "@$username"
+    val updated = current.copy(
+      username = cleanUsername,
+      bio = bio,
+      avatarUrl = avatar.avatarUrl,
+      animeAvatarCategory = avatar.category,
+    )
+    RealBackendRepository.updateUserProfile(
+      userId = current.id,
+      username = cleanUsername,
+      bio = bio,
+      avatar = avatar,
+      privacySettings = current.privacySettings,
+    )
+    _uiState.update { state ->
+      state.copy(
+        currentUser = updated,
+        snackbarMessage = "Profile updated successfully! ✨",
+      )
+    }
+  }
+
+  fun updatePrivacySettings(privacy: PrivacySettings) {
+    val current = _uiState.value.currentUser
+    val updated = current.copy(privacySettings = privacy)
+    RealBackendRepository.registerAccount(updated)
+    _uiState.update {
+      it.copy(
+        currentUser = updated,
+        privacySettings = privacy,
+        snackbarMessage = "Privacy settings updated",
+      )
+    }
+  }
+
+  fun deleteAccount() {
+    val current = _uiState.value.currentUser
+    RealBackendRepository.deleteAccount(current.id)
+    val remaining = RealBackendRepository.registeredAccounts.value.values.firstOrNull()
+    _uiState.update {
+      it.copy(
+        currentUser = remaining ?: SampleData.defaultUser,
+        isLoggedIn = false,
+        activeLiveRoom = null,
+        activeChatUser = null,
+        activeGameType = null,
+        snackbarMessage = "Your account has been deleted.",
+      )
+    }
   }
 
   fun selectUserDetail(user: User?) {
     _uiState.update { it.copy(selectedUserDetail = user) }
-  }
-
-  fun sendMessage(user: User, text: String) {
-    val newMessage = ChatMessage(
-      id = "msg_${System.currentTimeMillis()}",
-      senderId = "me",
-      senderName = "You",
-      text = text,
-      timestamp = "Just now",
-      isFromMe = true,
-    )
-    val currentMessages = _uiState.value.chats[user.id] ?: emptyList()
-    val updatedList = currentMessages + newMessage
-
-    _uiState.update { state ->
-      val updatedChats = state.chats.toMutableMap()
-      updatedChats[user.id] = updatedList
-      state.copy(chats = updatedChats)
-    }
   }
 
   fun waveToUser(user: User) {
@@ -100,14 +870,6 @@ class OliveViewModel : ViewModel() {
     }
   }
 
-  fun setCreateRoomDialogOpen(isOpen: Boolean) {
-    _uiState.update { it.copy(isCreateRoomDialogOpen = isOpen) }
-  }
-
-  fun setJoinRoomDialogOpen(isOpen: Boolean) {
-    _uiState.update { it.copy(isJoinRoomDialogOpen = isOpen) }
-  }
-
   fun setEcoDialogOpen(isOpen: Boolean) {
     _uiState.update { it.copy(isEcoDialogOpen = isOpen) }
   }
@@ -116,33 +878,9 @@ class OliveViewModel : ViewModel() {
     _uiState.update { it.copy(isNotificationsSheetOpen = isOpen) }
   }
 
-  fun createRoom(newRoom: Room) {
-    _uiState.update { state ->
-      state.copy(
-        rooms = listOf(newRoom) + state.rooms,
-        activeLiveRoom = newRoom,
-        isCreateRoomDialogOpen = false,
-        snackbarMessage = "Created lounge: ${newRoom.title}! 🎙️",
-      )
-    }
-  }
-
-  fun joinRoomWithCode(code: String) {
-    val targetRoom = _uiState.value.rooms.firstOrNull() ?: SampleData.globalLounge
-    _uiState.update { state ->
-      state.copy(
-        activeLiveRoom = targetRoom,
-        isJoinRoomDialogOpen = false,
-        snackbarMessage = "Joined room with PIN: $code",
-      )
-    }
-  }
-
   fun clearNotifications() {
     _uiState.update { state ->
-      state.copy(
-        notifications = state.notifications.map { it.copy(isUnread = false) },
-      )
+      state.copy(notifications = state.notifications.map { it.copy(isUnread = false) })
     }
   }
 

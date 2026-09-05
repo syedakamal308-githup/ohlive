@@ -5,7 +5,6 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.viewModels
-import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
@@ -20,25 +19,34 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.example.model.GameType
+import com.example.model.MessageType
 import com.example.ui.OliveUiState
 import com.example.ui.OliveViewModel
 import com.example.ui.components.CreateRoomDialog
 import com.example.ui.components.EcoDialog
 import com.example.ui.components.JoinRoomDialog
+import com.example.ui.components.MyQrCodeDialog
 import com.example.ui.components.NotificationsBottomSheet
 import com.example.ui.components.OliveBottomNav
 import com.example.ui.components.OliveTab
 import com.example.ui.components.OliveTopAppBar
+import com.example.ui.components.QrScannerDialog
+import com.example.ui.components.RoomQrCodeDialog
 import com.example.ui.components.UserDetailDialog
 import com.example.ui.screens.ChatScreen
 import com.example.ui.screens.ConversationDetailView
-import com.example.ui.screens.ExploreScreen
-import com.example.ui.screens.HomeScreen
+import com.example.ui.screens.FriendsScreen
+import com.example.ui.screens.GamesScreen
 import com.example.ui.screens.LiveRoomScreen
+import com.example.ui.screens.LoginAndAuthScreen
+import com.example.ui.screens.PlayableChessGame
+import com.example.ui.screens.PlayableLudoGame
+import com.example.ui.screens.PlayableSnakeGame
 import com.example.ui.screens.ProfileScreen
 import com.example.ui.screens.RoomsScreen
 import com.example.ui.theme.MyApplicationTheme
-import com.example.ui.theme.OliveBackground
+import com.example.ui.theme.NaturalBackground
 
 class MainActivity : ComponentActivity() {
   private val viewModel: OliveViewModel by viewModels()
@@ -75,29 +83,87 @@ fun OliveApp(
     }
   }
 
-  // Fullscreen view when inside a live room
-  if (uiState.activeLiveRoom != null) {
+  // If user is not logged in, present full authentication flow (Phone, OTP, Google, QR, Anime Avatar Setup)
+  if (!uiState.isLoggedIn) {
+    LoginAndAuthScreen(
+      onLoginSuccess = { user -> viewModel.handleLoginSuccess(user) },
+      onScanQrClick = { viewModel.openQrScanner() },
+    )
+  } else if (uiState.activeLiveRoom != null) {
+    // Fullscreen view when inside a live audio/discussion room
     LiveRoomScreen(
       room = uiState.activeLiveRoom,
       listenerUsers = uiState.onlineUsers,
       onLeaveRoom = { viewModel.leaveRoom() },
     )
+  } else if (uiState.activeGameType != null) {
+    // Fullscreen interactive games engine
+    when (uiState.activeGameType) {
+      GameType.SNAKE -> {
+        PlayableSnakeGame(
+          onBack = { viewModel.exitGame() },
+          onSendGameReaction = { emoji -> viewModel.sendGameReaction(emoji) },
+        )
+      }
+      GameType.CHESS -> {
+        PlayableChessGame(
+          onBack = { viewModel.exitGame() },
+          opponentName = "Tatsuya",
+          onSendReaction = { emoji -> viewModel.sendGameReaction(emoji) },
+        )
+      }
+      GameType.LUDO_2P -> {
+        PlayableLudoGame(
+          isFourPlayer = false,
+          onBack = { viewModel.exitGame() },
+          onSendReaction = { emoji -> viewModel.sendGameReaction(emoji) },
+        )
+      }
+      GameType.LUDO_4P -> {
+        PlayableLudoGame(
+          isFourPlayer = true,
+          onBack = { viewModel.exitGame() },
+          onSendReaction = { emoji -> viewModel.sendGameReaction(emoji) },
+        )
+      }
+      else -> {
+        PlayableSnakeGame(
+          onBack = { viewModel.exitGame() },
+          onSendGameReaction = { emoji -> viewModel.sendGameReaction(emoji) },
+        )
+      }
+    }
   } else if (uiState.activeChatUser != null) {
-    // Fullscreen 1-on-1 direct conversation
+    // Fullscreen 1-on-1 direct conversation with WhatsApp-style reactions & media
     val user = uiState.activeChatUser
     val messages = uiState.chats[user.id] ?: emptyList()
     ConversationDetailView(
       user = user,
       messages = messages,
       onSendMessage = { text -> viewModel.sendMessage(user, text) },
+      onSendMedia = { type, text, mediaUrl ->
+        viewModel.sendMediaMessage(user, type, text, mediaUrl)
+      },
+      onReactToMessage = { messageId, emoji ->
+        viewModel.reactToMessage(user.id, messageId, emoji)
+      },
+      onAcceptGameInvite = { gameName ->
+        when {
+          gameName.contains("chess", ignoreCase = true) -> viewModel.launchGame(GameType.CHESS)
+          gameName.contains("tic", ignoreCase = true) -> viewModel.launchGame(GameType.TIC_TAC_TOE)
+          gameName.contains("snake", ignoreCase = true) -> viewModel.launchGame(GameType.SNAKE)
+          gameName.contains("4p", ignoreCase = true) -> viewModel.launchGame(GameType.LUDO_4P)
+          else -> viewModel.launchGame(GameType.LUDO_2P)
+        }
+      },
       onBackClick = { viewModel.closeChat() },
     )
   } else {
-    // Standard dashboard layout with TopAppBar and BottomNav
+    // Standard dashboard layout with Natural Tones, TopAppBar, and BottomNav
     Scaffold(
       modifier = Modifier.fillMaxSize(),
       contentWindowInsets = WindowInsets(0, 0, 0, 0),
-      containerColor = OliveBackground,
+      containerColor = NaturalBackground,
       topBar = {
         OliveTopAppBar(
           hasUnreadNotifications = uiState.notifications.any { it.isUnread },
@@ -119,35 +185,41 @@ fun OliveApp(
           .padding(innerPadding),
       ) {
         when (uiState.currentTab) {
-          OliveTab.HOME -> {
-            HomeScreen(
-              onlineUsers = uiState.onlineUsers,
-              besties = uiState.besties,
-              popularRooms = uiState.rooms,
-              onDiscoverPeopleClick = { viewModel.selectTab(OliveTab.EXPLORE) },
-              onUserClick = { viewModel.selectUserDetail(it) },
-              onRoomClick = { viewModel.openRoom(it) },
-              onViewAllRoomsClick = { viewModel.selectTab(OliveTab.ROOMS) },
-              onCreateRoomClick = { viewModel.setCreateRoomDialogOpen(true) },
-              onJoinRoomClick = { viewModel.setJoinRoomDialogOpen(true) },
-            )
-          }
-
-          OliveTab.EXPLORE -> {
-            ExploreScreen(
-              rooms = uiState.rooms,
-              creators = uiState.onlineUsers + uiState.besties,
-              onRoomClick = { viewModel.openRoom(it) },
-              onUserClick = { viewModel.selectUserDetail(it) },
-              onWaveToUser = { viewModel.waveToUser(it) },
-            )
-          }
-
-          OliveTab.CHAT -> {
+          OliveTab.CHATS -> {
             ChatScreen(
-              besties = uiState.besties,
+              besties = uiState.friends,
               chats = uiState.chats,
               onOpenConversation = { viewModel.openChat(it) },
+            )
+          }
+
+          OliveTab.FRIENDS -> {
+            FriendsScreen(
+              friends = uiState.friends,
+              pendingContacts = uiState.pendingContacts,
+              pendingRequests = uiState.pendingRequests,
+              isContactsPermissionGranted = uiState.isContactsPermissionGranted,
+              onToggleContactsPermission = { viewModel.setContactsPermission(it) },
+              onChatWithFriend = { viewModel.openChat(it) },
+              onChallengeFriend = { user ->
+                viewModel.openChat(user)
+                viewModel.sendMediaMessage(
+                  user,
+                  MessageType.GAME_INVITE,
+                  "Ready for a 1v1 Chess duel? ♟️",
+                  null,
+                  "Chess",
+                )
+              },
+              onAcceptRequest = { viewModel.acceptFriendRequest(it) },
+              onRejectRequest = { viewModel.rejectFriendRequest(it) },
+              onUpdateRelationshipLevel = { user, level ->
+                viewModel.updateRelationshipLevel(user, level)
+              },
+              onBlockUser = { viewModel.blockUser(it) },
+              onOpenMyQr = { viewModel.openMyQrCode() },
+              onOpenScanner = { viewModel.openQrScanner() },
+              onAddFriendSubmit = { viewModel.addContactByPhone(it) },
             )
           }
 
@@ -157,13 +229,34 @@ fun OliveApp(
               onRoomClick = { viewModel.openRoom(it) },
               onCreateRoomClick = { viewModel.setCreateRoomDialogOpen(true) },
               onJoinRoomClick = { viewModel.setJoinRoomDialogOpen(true) },
+              onShowRoomQr = { room -> viewModel.openRoomQr(room) },
+            )
+          }
+
+          OliveTab.GAMES -> {
+            GamesScreen(
+              onLaunchGame = { gameType -> viewModel.launchGame(gameType) },
+              onInviteFriendToGame = { gameType ->
+                viewModel.selectTab(OliveTab.CHATS)
+              },
             )
           }
 
           OliveTab.PROFILE -> {
             ProfileScreen(
+              user = uiState.currentUser,
+              privacySettings = uiState.privacySettings,
               isDarkTheme = uiState.isDarkTheme,
               onToggleTheme = { viewModel.toggleTheme(it) },
+              onUpdateAvatar = { avatar -> viewModel.updateAvatar(avatar) },
+              onUpdatePrivacy = { privacy -> viewModel.updatePrivacySettings(privacy) },
+              onOpenMyQrCode = { viewModel.openMyQrCode() },
+              onLogout = { viewModel.logout() },
+              registeredAccounts = uiState.registeredAccounts,
+              blockedUsers = uiState.blockedUsers,
+              onSwitchAccount = { viewModel.switchAccount(it) },
+              onUnblockUser = { viewModel.unblockUser(it) },
+              onDeleteAccount = { viewModel.deleteAccount() },
             )
           }
         }
@@ -171,7 +264,7 @@ fun OliveApp(
     }
   }
 
-  // Dialogs & Sheets
+  // Dialogs & Overlays
   if (uiState.isCreateRoomDialogOpen) {
     CreateRoomDialog(
       onDismiss = { viewModel.setCreateRoomDialogOpen(false) },
@@ -183,6 +276,36 @@ fun OliveApp(
     JoinRoomDialog(
       onDismiss = { viewModel.setJoinRoomDialogOpen(false) },
       onJoinWithCode = { code -> viewModel.joinRoomWithCode(code) },
+      onScanQrCode = {
+        viewModel.setJoinRoomDialogOpen(false)
+        viewModel.openQrScanner()
+      },
+    )
+  }
+
+  if (uiState.isQrScannerOpen) {
+    QrScannerDialog(
+      onDismiss = { viewModel.closeQrScanner() },
+      onScanResult = { result -> viewModel.handleQrScanResult(result) },
+    )
+  }
+
+  if (uiState.isMyQrCodeOpen) {
+    MyQrCodeDialog(
+      user = uiState.currentUser,
+      onDismiss = { viewModel.closeMyQrCode() },
+    )
+  }
+
+  uiState.activeRoomForQr?.let { room ->
+    RoomQrCodeDialog(
+      room = room,
+      onDismiss = { viewModel.closeRoomQr() },
+      onRegenerateCode = { viewModel.regenerateRoomCode(room) },
+      onToggleDisableCode = { viewModel.toggleRoomCodeDisable(room) },
+      onCopyCode = {
+        // Handled in dialog
+      },
     )
   }
 
@@ -209,4 +332,3 @@ fun OliveApp(
     )
   }
 }
-

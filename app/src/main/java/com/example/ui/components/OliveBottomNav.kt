@@ -17,15 +17,15 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ChatBubble
-import androidx.compose.material.icons.filled.Explore
 import androidx.compose.material.icons.filled.Groups
-import androidx.compose.material.icons.filled.Home
+import androidx.compose.material.icons.filled.People
 import androidx.compose.material.icons.filled.Person
+import androidx.compose.material.icons.filled.SportsEsports
 import androidx.compose.material.icons.outlined.ChatBubbleOutline
-import androidx.compose.material.icons.outlined.Explore
 import androidx.compose.material.icons.outlined.Groups
-import androidx.compose.material.icons.outlined.Home
+import androidx.compose.material.icons.outlined.PeopleOutline
 import androidx.compose.material.icons.outlined.PersonOutline
+import androidx.compose.material.icons.outlined.SportsEsports
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -50,11 +50,18 @@ enum class OliveTab(
   val inactiveIcon: ImageVector,
   val testTag: String,
 ) {
-  HOME("Home", Icons.Filled.Home, Icons.Outlined.Home, "nav_tab_home"),
-  EXPLORE("Explore", Icons.Filled.Explore, Icons.Outlined.Explore, "nav_tab_explore"),
-  CHAT("Chat", Icons.Filled.ChatBubble, Icons.Outlined.ChatBubbleOutline, "nav_tab_chat"),
+  CHATS("Chat", Icons.Filled.ChatBubble, Icons.Outlined.ChatBubbleOutline, "nav_tab_chats"),
+  FRIENDS("Contacts", Icons.Filled.People, Icons.Outlined.PeopleOutline, "nav_tab_contacts"),
   ROOMS("Rooms", Icons.Filled.Groups, Icons.Outlined.Groups, "nav_tab_rooms"),
-  PROFILE("Profile", Icons.Filled.Person, Icons.Outlined.PersonOutline, "nav_tab_profile"),
+  GAMES("Games", Icons.Filled.SportsEsports, Icons.Outlined.SportsEsports, "nav_tab_games"),
+  PROFILE("Profile", Icons.Filled.Person, Icons.Outlined.PersonOutline, "nav_tab_profile");
+
+  companion object {
+    val CHAT: OliveTab get() = CHATS
+    val CONTACTS: OliveTab get() = FRIENDS
+    val HOME: OliveTab get() = CHATS
+    val EXPLORE: OliveTab get() = FRIENDS
+  }
 }
 
 @Composable

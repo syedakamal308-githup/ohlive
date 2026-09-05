@@ -1,6 +1,6 @@
 {
   "name": "OLIVE",
-  "description": "Global social lounge connecting people worldwide in themed voice and chat rooms.",
+  "description": "Modern chatting app with phone/Google/QR auth, 6-digit secret room codes, WhatsApp-style reactions, anime personas, and multiplayer games.",
   "requestFramePermissions": [],
   "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
 }

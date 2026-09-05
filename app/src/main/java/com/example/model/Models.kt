@@ -1,28 +1,121 @@
 package com.example.model
 
+enum class RelationshipLevel(val label: String, val badge: String) {
+  FRIEND("Friend", "👤"),
+  CLOSE_FRIEND("Close Friend", "💚"),
+  BESTIE("Bestie", "⭐"),
+}
+
+enum class FriendRequestState {
+  NONE,
+  PENDING_INCOMING,
+  PENDING_OUTGOING,
+  ACCEPTED,
+  BLOCKED,
+}
+
+enum class RoomRole(val label: String, val badge: String) {
+  OWNER("Owner", "👑"),
+  ADMIN("Admin", "🛡️"),
+  MODERATOR("Moderator", "⭐"),
+  MEMBER("Member", "👤"),
+}
+
+enum class MessageType {
+  TEXT,
+  EMOJI,
+  IMAGE,
+  AUDIO,
+  FILE,
+  VOICE,
+  GIF,
+  GAME_INVITE,
+}
+
+enum class MessageStatus(val label: String, val symbol: String) {
+  SENDING("Sending", "◌"),
+  SENT("Sent", "✓"),
+  DELIVERED("Delivered", "✓✓"),
+  READ("Read", "✓✓"),
+}
+
+data class AnimeAvatar(
+  val id: String,
+  val name: String,
+  val category: String, // "Anime Boy", "Anime Girl", "Chibi", "Cyberpunk", "Fantasy", "Royal", "Cute", "Warrior", "School"
+  val emoji: String,
+  val avatarUrl: String,
+  val accentColorHex: Long = 0xFF5C612D,
+)
+
+data class PrivacySettings(
+  val contactDiscovery: String = "Mutual contacts", // "My saved contacts", "Mutual contacts", "Nobody"
+  val showPhoneNumber: String = "Nobody", // Default: "Nobody" - Strictly private per PRD Section 5 & 20
+  val profileVisibility: String = "Contacts", // "Contacts", "Nobody"
+  val lastSeenVisibility: String = "Contacts", // "Contacts", "Nobody"
+  val onlineStatusVisibility: String = "Contacts", // "Contacts", "Nobody"
+  val readReceiptsEnabled: Boolean = true,
+  val typingIndicatorEnabled: Boolean = true,
+  val endToEndEncryptionEnabled: Boolean = true,
+  // Backward compatibility aliases
+  val phoneDiscovery: String = contactDiscovery,
+  val messagePermission: String = "Contacts",
+  val friendRequestPermission: String = "Mutual contacts",
+)
+
 data class User(
   val id: String,
   val name: String,
-  val countryFlag: String,
+  val username: String = "@user",
+  val phone: String = "",
+  val countryFlag: String = "🌐",
   val avatarUrl: String,
-  val status: String,
+  val animeAvatarCategory: String = "Anime Girl",
+  val status: String = "Available to chat",
   val isOnline: Boolean = false,
+  val lastSeen: String = "Active just now",
   val isBestie: Boolean = false,
+  val relationshipLevel: RelationshipLevel = RelationshipLevel.FRIEND,
+  val friendRequestState: FriendRequestState = FriendRequestState.ACCEPTED,
+  val isMutualContact: Boolean = true,
+  val isSavedContact: Boolean = true,
   val bio: String = "",
   val location: String = "",
   val currentRoom: String? = null,
+  val gamesWon: Int = 0,
+  val gamesPlayed: Int = 0,
+  val joinedRoomsCount: Int = 0,
+  val qrToken: String = "olive_user_${id}",
+  val isBlocked: Boolean = false,
+  val isMuted: Boolean = false,
+  val privacySettings: PrivacySettings = PrivacySettings(),
 )
 
 data class Room(
   val id: String,
   val title: String,
-  val iconType: String, // "public", "gaming", "tech", "music", "art"
-  val memberCount: Int,
-  val description: String,
-  val tags: List<String>,
+  val iconType: String = "public", // "public", "gaming", "tech", "music", "art"
+  val memberCount: Int = 1,
+  val maxMembers: Int = 50,
+  val description: String = "",
+  val tags: List<String> = emptyList(),
   val speakers: List<User> = emptyList(),
   val isLive: Boolean = true,
+  val isPrivate: Boolean = true,
+  val secretCode: String = "739421", // 6-digit secret room code
+  val qrToken: String = "olive_room_${id}",
   val language: String = "English",
+  val creatorId: String = "me",
+  val memberIds: List<String> = listOf("me"),
+  val bannedUserIds: List<String> = emptyList(),
+  val roles: Map<String, RoomRole> = mapOf("me" to RoomRole.OWNER),
+  val isCodeDisabled: Boolean = false,
+)
+
+data class ChatReaction(
+  val emoji: String,
+  val count: Int,
+  val reactedByMe: Boolean = false,
 )
 
 data class ChatMessage(
@@ -32,6 +125,22 @@ data class ChatMessage(
   val text: String,
   val timestamp: String,
   val isFromMe: Boolean = false,
+  val messageType: MessageType = MessageType.TEXT,
+  val mediaUrl: String? = null,
+  val fileName: String? = null,
+  val fileSize: String? = null,
+  val audioDurationSec: Int = 0,
+  val voiceDurationSec: Int = 0,
+  val gameType: String? = null, // "Ludo", "Chess", "Snake", "Tic-Tac-Toe"
+  val gameId: String? = null,
+  val reactions: Map<String, Int> = emptyMap(), // emoji -> count (e.g. "❤️" to 3)
+  val myReaction: String? = null,
+  val isPinned: Boolean = false,
+  val replyToText: String? = null,
+  val replyToSender: String? = null,
+  val status: MessageStatus = MessageStatus.READ,
+  val isDeletedForEveryone: Boolean = false,
+  val isEdited: Boolean = false,
 )
 
 data class LoungeNotification(
@@ -41,4 +150,23 @@ data class LoungeNotification(
   val timeAgo: String,
   val isUnread: Boolean = true,
   val userAvatar: String? = null,
+  val type: String = "general", // "message", "friend_request", "room_invite", "game_invite"
+  val targetId: String? = null,
 )
+
+enum class GameType(val title: String, val icon: String, val category: String, val players: String) {
+  CHESS("Chess 1v1", "♟️", "2 Players", "1 vs 1"),
+  LUDO_2P("Ludo 2P", "🎲", "2 Players", "2 Players"),
+  TIC_TAC_TOE("Tic-Tac-Toe", "❌", "2 Players", "1 vs 1"),
+  LUDO_4P("Ludo 4P", "🎲", "4 Players", "4 Players"),
+  SNAKE("Snake Arcade", "🐍", "Single Player", "Solo"),
+}
+
+enum class ReportReason(val title: String, val description: String) {
+  SPAM("Spam", "Repeated unwanted commercial or repetitive messages"),
+  HARASSMENT("Harassment or Bullying", "Threatening, insulting, or abusive behavior"),
+  SCAMS("Scams or Fraud", "Phishing, deceptive claims, or money scams"),
+  INAPPROPRIATE_CONTENT("Inappropriate Content", "Offensive or harmful media"),
+  IMPERSONATION("Fake / Impersonation Account", "Pretending to be another person or entity"),
+  OTHER("Other Concern", "Any other community guidelines violation"),
+}
