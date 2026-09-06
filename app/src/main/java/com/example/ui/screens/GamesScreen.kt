@@ -86,6 +86,8 @@ import kotlin.random.Random
 fun GamesScreen(
   onLaunchGame: (GameType) -> Unit,
   onInviteFriendToGame: (GameType) -> Unit,
+  onCreateRoomWithCode: (GameType) -> Unit = {},
+  onJoinWithCode: () -> Unit = {},
   modifier: Modifier = Modifier,
 ) {
   LazyColumn(
@@ -107,11 +109,42 @@ fun GamesScreen(
           modifier = Modifier.testTag("games_title"),
         )
         Text(
-          text = "Challenge your besties or play solo arcade mini-games.",
+          text = "Play together with temporary 6-digit room codes, or play solo arcade mini-games.",
           style = MaterialTheme.typography.bodyMedium.copy(
             color = NaturalOnSurfaceVariant,
           ),
         )
+
+        // 6-Digit Room Actions Row (PRD Sections 9-13)
+        Row(
+          modifier = Modifier
+            .fillMaxWidth()
+            .padding(top = 10.dp),
+          horizontalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+          Button(
+            onClick = { onCreateRoomWithCode(GameType.CHESS) },
+            shape = RoundedCornerShape(14.dp),
+            colors = ButtonDefaults.buttonColors(containerColor = NaturalPrimary),
+            modifier = Modifier
+              .weight(1f)
+              .testTag("host_room_pin_button"),
+          ) {
+            Icon(Icons.Filled.SportsEsports, contentDescription = null, modifier = Modifier.size(18.dp))
+            Spacer(modifier = Modifier.width(6.dp))
+            Text("Host Room", fontSize = 12.sp, fontWeight = FontWeight.Bold)
+          }
+
+          OutlinedButton(
+            onClick = onJoinWithCode,
+            shape = RoundedCornerShape(14.dp),
+            modifier = Modifier
+              .weight(1f)
+              .testTag("join_room_pin_button"),
+          ) {
+            Text("Join with Code #", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = NaturalPrimary)
+          }
+        }
       }
     }
 

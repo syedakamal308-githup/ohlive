@@ -5,9 +5,13 @@ import androidx.lifecycle.viewModelScope
 import com.example.data.AddContactResult
 import com.example.data.RealBackendRepository
 import com.example.data.SampleData
+import com.example.data.SessionManager
 import com.example.model.AnimeAvatar
+import com.example.model.AuthSession
+import com.example.model.CallStatus
 import com.example.model.ChatMessage
 import com.example.model.FriendRequestState
+import com.example.model.GameRoom
 import com.example.model.GameType
 import com.example.model.LoungeNotification
 import com.example.model.MessageType
@@ -16,7 +20,10 @@ import com.example.model.RelationshipLevel
 import com.example.model.ReportReason
 import com.example.model.Room
 import com.example.model.User
+import com.example.model.VoiceCallSession
 import com.example.ui.components.OliveTab
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -72,6 +79,18 @@ data class OliveUiState(
   // Account switcher for multi-account testing
   val isSwitchAccountDialogOpen: Boolean = false,
   val registeredAccounts: List<User> = emptyList(),
+  // Voice Calling Engine (PRD Section 8)
+  val activeVoiceCall: VoiceCallSession? = null,
+  // 100 Anime Character Avatar Gallery (PRD Anime Avatars)
+  val isAvatarGalleryOpen: Boolean = false,
+  // Temporary 6-Digit Game Room & Lobby (PRD Sections 9-13)
+  val activeGameRoom: GameRoom? = null,
+  val isGameLobbyOpen: Boolean = false,
+  val isCreateGameDialogOpen: Boolean = false,
+  val isJoinGameDialogOpen: Boolean = false,
+  val gameTargetUser: User? = null,
+  // Invite Friends (PRD Section 5)
+  val isInviteFriendsDialogOpen: Boolean = false,
 )
 
 class OliveViewModel : ViewModel() {
@@ -98,9 +117,37 @@ class OliveViewModel : ViewModel() {
     }
   }
 
+  private var sessionManager: SessionManager? = null
+
+  fun initializeSession(manager: SessionManager) {
+    sessionManager = manager
+    if (manager.hasValidSession()) {
+      val token = manager.getStoredToken()
+      val userId = manager.getStoredUserId()
+      if (token != null && userId != null) {
+        val user = RealBackendRepository.validateSession(token, userId)
+        if (user != null) {
+          _uiState.update {
+            it.copy(
+              currentUser = user,
+              isLoggedIn = true,
+              currentTab = OliveTab.CHATS,
+            )
+          }
+          refreshUserData(user.id)
+          return
+        }
+      }
+      manager.clearSession()
+    }
+    _uiState.update { it.copy(isLoggedIn = false) }
+  }
+
   // --- Auth Flow ---
-  fun handleLoginSuccess(user: User) {
-    RealBackendRepository.registerAccount(user)
+  fun handleLoginSuccess(user: User, session: AuthSession? = null) {
+    if (session != null) {
+      sessionManager?.saveSession(session.token, session.userId, session.expiresAtMillis)
+    }
     _uiState.update {
       it.copy(
         currentUser = user,
@@ -113,6 +160,10 @@ class OliveViewModel : ViewModel() {
   }
 
   fun logout() {
+    val currentUserId = _uiState.value.currentUser.id
+    val currentToken = sessionManager?.getStoredToken()
+    RealBackendRepository.terminateSession(currentToken, currentUserId)
+    sessionManager?.clearSession()
     _uiState.update {
       it.copy(
         currentUser = SampleData.defaultUser,
@@ -122,6 +173,7 @@ class OliveViewModel : ViewModel() {
         activeGameType = null,
         friends = emptyList(),
         besties = emptyList(),
+        pendingContacts = emptyList(),
         pendingRequests = emptyList(),
         chats = emptyMap(),
         rooms = emptyList(),
@@ -843,15 +895,22 @@ class OliveViewModel : ViewModel() {
 
   fun deleteAccount() {
     val current = _uiState.value.currentUser
+    val token = sessionManager?.getStoredToken()
+    RealBackendRepository.terminateSession(token, current.id)
     RealBackendRepository.deleteAccount(current.id)
-    val remaining = RealBackendRepository.registeredAccounts.value.values.firstOrNull()
+    sessionManager?.clearSession()
     _uiState.update {
       it.copy(
-        currentUser = remaining ?: SampleData.defaultUser,
+        currentUser = SampleData.defaultUser,
         isLoggedIn = false,
         activeLiveRoom = null,
         activeChatUser = null,
         activeGameType = null,
+        friends = emptyList(),
+        besties = emptyList(),
+        pendingContacts = emptyList(),
+        chats = emptyMap(),
+        rooms = emptyList(),
         snackbarMessage = "Your account has been deleted.",
       )
     }
@@ -890,5 +949,254 @@ class OliveViewModel : ViewModel() {
 
   fun dismissSnackbar() {
     _uiState.update { it.copy(snackbarMessage = null) }
+  }
+
+  // ==========================================
+  // 📞 Voice Calling Engine (PRD Section 8)
+  // ==========================================
+  private var callTimerJob: Job? = null
+
+  fun startVoiceCall(remoteUser: User) {
+    val currentUserId = _uiState.value.currentUser.id
+    val (session, message) = RealBackendRepository.startVoiceCall(currentUserId, remoteUser.id)
+    if (session != null) {
+      _uiState.update { it.copy(activeVoiceCall = session, snackbarMessage = message) }
+      // Simulate remote connection for mutual verified contact
+      viewModelScope.launch {
+        delay(2500)
+        _uiState.update { state ->
+          val call = state.activeVoiceCall ?: return@update state
+          if (call.status == CallStatus.OUTGOING_RINGING) {
+            val connectedCall = call.copy(status = CallStatus.CONNECTED)
+            startCallTimer(connectedCall.callId)
+            state.copy(activeVoiceCall = connectedCall)
+          } else state
+        }
+      }
+    } else {
+      _uiState.update { it.copy(snackbarMessage = message) }
+    }
+  }
+
+  fun acceptVoiceCall() {
+    val call = _uiState.value.activeVoiceCall ?: return
+    val updated = RealBackendRepository.acceptVoiceCall(call.callId)
+    _uiState.update { it.copy(activeVoiceCall = updated ?: call.copy(status = CallStatus.CONNECTED)) }
+    startCallTimer(call.callId)
+  }
+
+  fun declineVoiceCall() {
+    val call = _uiState.value.activeVoiceCall ?: return
+    RealBackendRepository.declineVoiceCall(call.callId)
+    callTimerJob?.cancel()
+    _uiState.update {
+      it.copy(
+        activeVoiceCall = call.copy(status = CallStatus.DECLINED),
+        snackbarMessage = "Call declined.",
+      )
+    }
+    viewModelScope.launch {
+      delay(1200)
+      _uiState.update { it.copy(activeVoiceCall = null) }
+    }
+  }
+
+  fun endVoiceCall() {
+    val call = _uiState.value.activeVoiceCall ?: return
+    RealBackendRepository.endVoiceCall(call.callId)
+    callTimerJob?.cancel()
+    _uiState.update {
+      it.copy(
+        activeVoiceCall = call.copy(status = CallStatus.ENDED),
+        snackbarMessage = "Call ended (${call.durationSeconds}s).",
+      )
+    }
+    viewModelScope.launch {
+      delay(800)
+      _uiState.update { it.copy(activeVoiceCall = null) }
+    }
+  }
+
+  fun toggleCallMute() {
+    val call = _uiState.value.activeVoiceCall ?: return
+    val isMuted = RealBackendRepository.toggleMuteCall(call.callId)
+    _uiState.update {
+      it.copy(activeVoiceCall = call.copy(isMuted = isMuted))
+    }
+  }
+
+  fun toggleCallSpeaker() {
+    val call = _uiState.value.activeVoiceCall ?: return
+    val isSpeaker = RealBackendRepository.toggleSpeakerCall(call.callId)
+    _uiState.update {
+      it.copy(activeVoiceCall = call.copy(isSpeakerOn = isSpeaker))
+    }
+  }
+
+  private fun startCallTimer(callId: String) {
+    callTimerJob?.cancel()
+    callTimerJob = viewModelScope.launch {
+      while (true) {
+        delay(1000)
+        _uiState.update { state ->
+          val currentCall = state.activeVoiceCall ?: return@update state
+          if (currentCall.callId == callId && currentCall.status == CallStatus.CONNECTED) {
+            RealBackendRepository.tickCallDuration(callId)
+            state.copy(activeVoiceCall = currentCall.copy(durationSeconds = currentCall.durationSeconds + 1))
+          } else {
+            state
+          }
+        }
+      }
+    }
+  }
+
+  // ==========================================
+  // 🎌 100 Anime Avatar Gallery (PRD Anime Avatars)
+  // ==========================================
+  fun openAvatarGallery() {
+    _uiState.update { it.copy(isAvatarGalleryOpen = true) }
+  }
+
+  fun closeAvatarGallery() {
+    _uiState.update { it.copy(isAvatarGalleryOpen = false) }
+  }
+
+  fun selectAvatarFromGallery(avatar: AnimeAvatar) {
+    updateAvatar(avatar)
+    _uiState.update {
+      it.copy(
+        isAvatarGalleryOpen = false,
+        snackbarMessage = "Updated profile picture to ${avatar.name} 🎌",
+      )
+    }
+  }
+
+  // ==========================================
+  // 🎮 6-Digit Game Rooms & Lobby (PRD Sections 9-13)
+  // ==========================================
+  fun openCreateGameDialog(targetUser: User? = null) {
+    _uiState.update {
+      it.copy(
+        isCreateGameDialogOpen = true,
+        gameTargetUser = targetUser,
+      )
+    }
+  }
+
+  fun closeCreateGameDialog() {
+    _uiState.update {
+      it.copy(
+        isCreateGameDialogOpen = false,
+        gameTargetUser = null,
+      )
+    }
+  }
+
+  fun openJoinGameDialog() {
+    _uiState.update { it.copy(isJoinGameDialogOpen = true) }
+  }
+
+  fun closeJoinGameDialog() {
+    _uiState.update { it.copy(isJoinGameDialogOpen = false) }
+  }
+
+  fun createGameRoom(gameType: GameType, targetUser: User? = null) {
+    val currentUserId = _uiState.value.currentUser.id
+    val room = RealBackendRepository.createGameRoom(currentUserId, gameType, targetUser)
+    _uiState.update {
+      it.copy(
+        activeGameRoom = room,
+        isGameLobbyOpen = true,
+        isCreateGameDialogOpen = false,
+        snackbarMessage = "Game room created with PIN ${room.roomCode}!",
+      )
+    }
+
+    // If target friend was selected, simulate friend auto-joining the lobby
+    if (targetUser != null) {
+      viewModelScope.launch {
+        delay(2000)
+        val (joinedRoom, _) = RealBackendRepository.joinGameRoom(targetUser.id, room.roomCode)
+        if (joinedRoom != null) {
+          _uiState.update { state ->
+            if (state.activeGameRoom?.roomId == room.roomId) {
+              state.copy(activeGameRoom = joinedRoom)
+            } else state
+          }
+        }
+      }
+    }
+  }
+
+  fun joinGameRoomWithCode(code: String) {
+    val currentUserId = _uiState.value.currentUser.id
+    val (room, message) = RealBackendRepository.joinGameRoom(currentUserId, code)
+    if (room != null) {
+      _uiState.update {
+        it.copy(
+          activeGameRoom = room,
+          isGameLobbyOpen = true,
+          isJoinGameDialogOpen = false,
+          snackbarMessage = message,
+        )
+      }
+    } else {
+      _uiState.update {
+        it.copy(snackbarMessage = message)
+      }
+    }
+  }
+
+  fun startGameFromLobby() {
+    val room = _uiState.value.activeGameRoom ?: return
+    val currentUserId = _uiState.value.currentUser.id
+    val (startedRoom, message) = RealBackendRepository.startGameRoom(room.roomId, currentUserId)
+    if (startedRoom != null) {
+      _uiState.update {
+        it.copy(
+          activeGameRoom = startedRoom,
+          isGameLobbyOpen = false,
+          activeGameType = startedRoom.gameType,
+          snackbarMessage = message,
+        )
+      }
+    } else {
+      _uiState.update { it.copy(snackbarMessage = message) }
+    }
+  }
+
+  fun exitGameLobby() {
+    val room = _uiState.value.activeGameRoom
+    if (room != null) {
+      RealBackendRepository.leaveGameRoom(room.roomId, _uiState.value.currentUser.id)
+    }
+    _uiState.update {
+      it.copy(
+        activeGameRoom = null,
+        isGameLobbyOpen = false,
+      )
+    }
+  }
+
+  // ==========================================
+  // 💌 Invite Friends & Refresh (PRD Sections 5 & 6)
+  // ==========================================
+  fun openInviteFriendsDialog() {
+    _uiState.update { it.copy(isInviteFriendsDialogOpen = true) }
+  }
+
+  fun closeInviteFriendsDialog() {
+    _uiState.update { it.copy(isInviteFriendsDialogOpen = false) }
+  }
+
+  fun refreshContacts() {
+    val currentUserId = _uiState.value.currentUser.id
+    refreshUserData(currentUserId)
+    _uiState.update {
+      it.copy(
+        snackbarMessage = "Contacts synced with verified accounts. 🔄",
+      )
+    }
   }
 }

@@ -19,12 +19,18 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.example.data.SessionManager
 import com.example.model.GameType
 import com.example.model.MessageType
 import com.example.ui.OliveUiState
 import com.example.ui.OliveViewModel
+import com.example.ui.components.AnimeAvatarGalleryDialog
+import com.example.ui.components.CreateGameSelectionDialog
 import com.example.ui.components.CreateRoomDialog
 import com.example.ui.components.EcoDialog
+import com.example.ui.components.GameLobbyDialog
+import com.example.ui.components.InviteFriendsDialog
+import com.example.ui.components.JoinGameCodeDialog
 import com.example.ui.components.JoinRoomDialog
 import com.example.ui.components.MyQrCodeDialog
 import com.example.ui.components.NotificationsBottomSheet
@@ -34,6 +40,7 @@ import com.example.ui.components.OliveTopAppBar
 import com.example.ui.components.QrScannerDialog
 import com.example.ui.components.RoomQrCodeDialog
 import com.example.ui.components.UserDetailDialog
+import com.example.ui.components.VoiceCallOverlay
 import com.example.ui.screens.ChatScreen
 import com.example.ui.screens.ConversationDetailView
 import com.example.ui.screens.FriendsScreen
@@ -54,6 +61,7 @@ class MainActivity : ComponentActivity() {
   override fun onCreate(savedInstanceState: Bundle?) {
     super.onCreate(savedInstanceState)
     enableEdgeToEdge()
+    viewModel.initializeSession(SessionManager(this))
     setContent {
       val uiState by viewModel.uiState.collectAsStateWithLifecycle()
       MyApplicationTheme(darkTheme = uiState.isDarkTheme) {
@@ -83,11 +91,10 @@ fun OliveApp(
     }
   }
 
-  // If user is not logged in, present full authentication flow (Phone, OTP, Google, QR, Anime Avatar Setup)
+  // Strict Authentication Gate (PRD: Unauthenticated users CANNOT enter application)
   if (!uiState.isLoggedIn) {
     LoginAndAuthScreen(
-      onLoginSuccess = { user -> viewModel.handleLoginSuccess(user) },
-      onScanQrClick = { viewModel.openQrScanner() },
+      onLoginSuccess = { user, session -> viewModel.handleLoginSuccess(user, session) },
     )
   } else if (uiState.activeLiveRoom != null) {
     // Fullscreen view when inside a live audio/discussion room
@@ -201,16 +208,11 @@ fun OliveApp(
               isContactsPermissionGranted = uiState.isContactsPermissionGranted,
               onToggleContactsPermission = { viewModel.setContactsPermission(it) },
               onChatWithFriend = { viewModel.openChat(it) },
-              onChallengeFriend = { user ->
-                viewModel.openChat(user)
-                viewModel.sendMediaMessage(
-                  user,
-                  MessageType.GAME_INVITE,
-                  "Ready for a 1v1 Chess duel? ♟️",
-                  null,
-                  "Chess",
-                )
-              },
+              onChallengeFriend = { user -> viewModel.openCreateGameDialog(user) },
+              onVoiceCallFriend = { user -> viewModel.startVoiceCall(user) },
+              onPlayGameFriend = { user -> viewModel.openCreateGameDialog(user) },
+              onInviteFriendsClick = { viewModel.openInviteFriendsDialog() },
+              onRefreshContactsClick = { viewModel.refreshContacts() },
               onAcceptRequest = { viewModel.acceptFriendRequest(it) },
               onRejectRequest = { viewModel.rejectFriendRequest(it) },
               onUpdateRelationshipLevel = { user, level ->
@@ -239,6 +241,8 @@ fun OliveApp(
               onInviteFriendToGame = { gameType ->
                 viewModel.selectTab(OliveTab.CHATS)
               },
+              onCreateRoomWithCode = { viewModel.openCreateGameDialog(null) },
+              onJoinWithCode = { viewModel.openJoinGameDialog() },
             )
           }
 
@@ -329,6 +333,69 @@ fun OliveApp(
       onDismiss = { viewModel.selectUserDetail(null) },
       onStartChat = { viewModel.openChat(it) },
       onWave = { viewModel.waveToUser(it) },
+    )
+  }
+
+  // Active Voice Call Fullscreen Overlay (PRD Section 4 - Real-Time Voice Calling)
+  uiState.activeVoiceCall?.let { callSession ->
+    VoiceCallOverlay(
+      callSession = callSession,
+      onAccept = { viewModel.acceptVoiceCall() },
+      onDecline = { viewModel.declineVoiceCall() },
+      onEndCall = { viewModel.endVoiceCall() },
+      onToggleMute = { viewModel.toggleCallMute() },
+      onToggleSpeaker = { viewModel.toggleCallSpeaker() },
+    )
+  }
+
+  // 100 Anime Character Avatar Gallery Modal (PRD Anime Avatar Gallery)
+  if (uiState.isAvatarGalleryOpen) {
+    AnimeAvatarGalleryDialog(
+      currentAvatar = null,
+      onDismiss = { viewModel.closeAvatarGallery() },
+      onAvatarSelected = { avatar ->
+        viewModel.updateAvatar(avatar)
+        viewModel.closeAvatarGallery()
+      },
+    )
+  }
+
+  // Create Game Room Dialog (PRD Section 11 - 6-Digit Temporary PIN Code)
+  if (uiState.isCreateGameDialogOpen) {
+    CreateGameSelectionDialog(
+      targetFriend = uiState.gameTargetUser,
+      onDismiss = { viewModel.closeCreateGameDialog() },
+      onSelectGame = { gameType ->
+        viewModel.createGameRoom(gameType, uiState.gameTargetUser)
+      },
+    )
+  }
+
+  // Join Game Room with 6-Digit Code (PRD Section 11 & 12)
+  if (uiState.isJoinGameDialogOpen) {
+    JoinGameCodeDialog(
+      onDismiss = { viewModel.closeJoinGameDialog() },
+      onJoinWithCode = { code -> viewModel.joinGameRoomWithCode(code) },
+    )
+  }
+
+  // Interactive Game Room Lobby with 6-Digit Code & Expiration Countdown
+  uiState.activeGameRoom?.let { room ->
+    if (uiState.isGameLobbyOpen) {
+      GameLobbyDialog(
+        gameRoom = room,
+        currentUserId = uiState.currentUser.id,
+        onDismiss = { viewModel.exitGameLobby() },
+        onStartGame = { viewModel.startGameFromLobby() },
+      )
+    }
+  }
+
+  // Invite Friends Modal (PRD Section 8 - Share link / SMS / QR)
+  if (uiState.isInviteFriendsDialogOpen) {
+    InviteFriendsDialog(
+      currentUser = uiState.currentUser,
+      onDismiss = { viewModel.closeInviteFriendsDialog() },
     )
   }
 }

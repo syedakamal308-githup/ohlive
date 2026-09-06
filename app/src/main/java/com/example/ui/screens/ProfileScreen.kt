@@ -106,6 +106,7 @@ fun ProfileScreen(
   var showBlockedModal by remember { mutableStateOf(false) }
   var showSwitchAccountDialog by remember { mutableStateOf(false) }
   var showDeleteAccountDialog by remember { mutableStateOf(false) }
+  var showLogoutConfirmDialog by remember { mutableStateOf(false) }
 
   LazyColumn(
     modifier = modifier
@@ -411,7 +412,7 @@ fun ProfileScreen(
 
           // Log Out
           OutlinedButton(
-            onClick = onLogout,
+            onClick = { showLogoutConfirmDialog = true },
             shape = RoundedCornerShape(12.dp),
             modifier = Modifier
               .fillMaxWidth()
@@ -441,70 +442,14 @@ fun ProfileScreen(
     }
   }
 
-  // Anime Avatar Picker Modal (PRD Section 11)
+  // 100 Anime Avatar Gallery Modal (PRD Anime Avatar Gallery)
   if (showAvatarPicker) {
-    AlertDialog(
-      onDismissRequest = { showAvatarPicker = false },
-      shape = RoundedCornerShape(24.dp),
-      containerColor = Color.White,
-      title = {
-        Text("Choose Anime Avatar 🎨", fontWeight = FontWeight.Bold, color = NaturalPrimary)
-      },
-      text = {
-        Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-          Text(
-            "Select from our curated anime avatars. Human photos are strictly prohibited per sanctuary rules.",
-            style = MaterialTheme.typography.bodySmall.copy(color = NaturalOnSurfaceVariant),
-          )
-
-          LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            items(SampleData.animeAvatars) { avatar ->
-              Card(
-                shape = RoundedCornerShape(16.dp),
-                border = androidx.compose.foundation.BorderStroke(1.dp, NaturalCardBorder),
-                modifier = Modifier
-                  .width(88.dp)
-                  .clickable {
-                    onUpdateAvatar(avatar)
-                    showAvatarPicker = false
-                  },
-              ) {
-                Column(
-                  modifier = Modifier.padding(8.dp),
-                  horizontalAlignment = Alignment.CenterHorizontally,
-                  verticalArrangement = Arrangement.spacedBy(4.dp),
-                ) {
-                  Box(
-                    modifier = Modifier
-                      .size(54.dp)
-                      .clip(CircleShape)
-                      .background(NaturalSecondaryContainer),
-                  ) {
-                    AsyncImage(
-                      model = ImageRequest.Builder(LocalContext.current)
-                        .data(avatar.avatarUrl)
-                        .crossfade(true)
-                        .build(),
-                      contentDescription = avatar.name,
-                      contentScale = ContentScale.Crop,
-                      modifier = Modifier.fillMaxSize(),
-                    )
-                  }
-                  Text(avatar.name, fontSize = 10.sp, fontWeight = FontWeight.Bold, maxLines = 1)
-                  Text(avatar.category, fontSize = 8.sp, color = NaturalOnSurfaceVariant)
-                }
-              }
-            }
-          }
-        }
-      },
-      confirmButton = {
-        Button(
-          onClick = { showAvatarPicker = false },
-          colors = ButtonDefaults.buttonColors(containerColor = NaturalPrimary),
-        ) {
-          Text("Done")
-        }
+    com.example.ui.components.AnimeAvatarGalleryDialog(
+      currentAvatar = null,
+      onDismiss = { showAvatarPicker = false },
+      onAvatarSelected = { avatar ->
+        onUpdateAvatar(avatar)
+        showAvatarPicker = false
       },
     )
   }
@@ -527,6 +472,37 @@ fun ProfileScreen(
       },
       dismissButton = {
         OutlinedButton(onClick = { showClearHistoryDialog = false }) {
+          Text("Cancel")
+        }
+      },
+    )
+  }
+
+  // Logout Confirmation Dialog (PRD Section 11)
+  if (showLogoutConfirmDialog) {
+    AlertDialog(
+      onDismissRequest = { showLogoutConfirmDialog = false },
+      shape = RoundedCornerShape(22.dp),
+      containerColor = Color.White,
+      title = { Text("Log Out", fontWeight = FontWeight.Bold) },
+      text = { Text("Are you sure you want to log out?") },
+      confirmButton = {
+        Button(
+          onClick = {
+            showLogoutConfirmDialog = false
+            onLogout()
+          },
+          colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFBA1A1A)),
+          modifier = Modifier.testTag("confirm_logout_button"),
+        ) {
+          Text("Log Out", color = Color.White)
+        }
+      },
+      dismissButton = {
+        OutlinedButton(
+          onClick = { showLogoutConfirmDialog = false },
+          modifier = Modifier.testTag("cancel_logout_button"),
+        ) {
           Text("Cancel")
         }
       },

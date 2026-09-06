@@ -23,13 +23,16 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Call
 import androidx.compose.material.icons.filled.ChatBubble
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.PersonAdd
 import androidx.compose.material.icons.filled.QrCode
+import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.SportsEsports
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material3.AlertDialog
@@ -101,6 +104,10 @@ fun FriendsScreen(
   onToggleContactsPermission: (Boolean) -> Unit = {},
   onChatWithFriend: (User) -> Unit,
   onChallengeFriend: (User) -> Unit,
+  onVoiceCallFriend: (User) -> Unit = {},
+  onPlayGameFriend: (User) -> Unit = {},
+  onInviteFriendsClick: () -> Unit = {},
+  onRefreshContactsClick: () -> Unit = {},
   onAcceptRequest: (User) -> Unit = {},
   onRejectRequest: (User) -> Unit = {},
   onUpdateRelationshipLevel: (User, RelationshipLevel) -> Unit,
@@ -145,14 +152,14 @@ fun FriendsScreen(
       contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 16.dp, bottom = 96.dp),
       verticalArrangement = Arrangement.spacedBy(16.dp),
     ) {
-      // Header & QR tools
+      // Header & Quick Action tools (Invite, Refresh, QR)
       item {
         Row(
           modifier = Modifier.fillMaxWidth(),
           horizontalArrangement = Arrangement.SpaceBetween,
           verticalAlignment = Alignment.CenterVertically,
         ) {
-          Column {
+          Column(modifier = Modifier.weight(1f)) {
             Text(
               text = "Contacts 👥",
               style = MaterialTheme.typography.headlineLarge.copy(
@@ -167,7 +174,25 @@ fun FriendsScreen(
             )
           }
 
-          Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+          Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            IconButton(
+              onClick = onRefreshContactsClick,
+              modifier = Modifier
+                .background(NaturalSecondaryContainer, CircleShape)
+                .testTag("friends_refresh_button"),
+            ) {
+              Icon(Icons.Filled.Refresh, contentDescription = "Refresh Contacts", tint = NaturalPrimary)
+            }
+
+            IconButton(
+              onClick = onInviteFriendsClick,
+              modifier = Modifier
+                .background(NaturalSecondaryContainer, CircleShape)
+                .testTag("friends_invite_button"),
+            ) {
+              Icon(Icons.Filled.Share, contentDescription = "Invite Friends", tint = NaturalPrimary)
+            }
+
             IconButton(
               onClick = onOpenMyQr,
               modifier = Modifier
@@ -424,7 +449,8 @@ fun FriendsScreen(
             FriendItemCard(
               friend = friend,
               onChatClick = { onChatWithFriend(friend) },
-              onChallengeClick = { onChallengeFriend(friend) },
+              onVoiceCallClick = { onVoiceCallFriend(friend) },
+              onPlayClick = { onPlayGameFriend(friend) },
               onUpdateTier = { level -> onUpdateRelationshipLevel(friend, level) },
               onBlock = { onBlockUser(friend) },
             )
@@ -545,7 +571,8 @@ fun PendingContactCard(
 fun FriendItemCard(
   friend: User,
   onChatClick: () -> Unit,
-  onChallengeClick: () -> Unit,
+  onVoiceCallClick: () -> Unit,
+  onPlayClick: () -> Unit,
   onUpdateTier: (RelationshipLevel) -> Unit,
   onBlock: () -> Unit,
 ) {
@@ -698,10 +725,10 @@ fun FriendItemCard(
         }
       }
 
-      // Quick Actions: Message & Game Challenge
+      // Quick Actions per PRD Section 2: [Chat] [📞 Voice] [🎮 Play]
       Row(
         modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
       ) {
         Button(
           onClick = onChatClick,
@@ -714,13 +741,29 @@ fun FriendItemCard(
             .weight(1f)
             .testTag("friend_chat_button_${friend.id}"),
         ) {
-          Icon(Icons.Filled.ChatBubble, contentDescription = null, modifier = Modifier.size(16.dp))
-          Spacer(modifier = Modifier.width(6.dp))
-          Text("Message", fontWeight = FontWeight.Bold, fontSize = 12.sp)
+          Icon(Icons.Filled.ChatBubble, contentDescription = null, modifier = Modifier.size(15.dp))
+          Spacer(modifier = Modifier.width(4.dp))
+          Text("Chat", fontWeight = FontWeight.Bold, fontSize = 11.sp)
         }
 
         Button(
-          onClick = onChallengeClick,
+          onClick = onVoiceCallClick,
+          shape = RoundedCornerShape(12.dp),
+          colors = ButtonDefaults.buttonColors(
+            containerColor = Color(0xFFE8F5E9),
+            contentColor = Color(0xFF1B5E20),
+          ),
+          modifier = Modifier
+            .weight(1.05f)
+            .testTag("friend_voice_call_button_${friend.id}"),
+        ) {
+          Icon(Icons.Filled.Call, contentDescription = null, modifier = Modifier.size(15.dp))
+          Spacer(modifier = Modifier.width(4.dp))
+          Text("Voice", fontWeight = FontWeight.Bold, fontSize = 11.sp)
+        }
+
+        Button(
+          onClick = onPlayClick,
           shape = RoundedCornerShape(12.dp),
           colors = ButtonDefaults.buttonColors(
             containerColor = NaturalSecondaryContainer,
@@ -730,9 +773,9 @@ fun FriendItemCard(
             .weight(1f)
             .testTag("friend_challenge_button_${friend.id}"),
         ) {
-          Icon(Icons.Filled.SportsEsports, contentDescription = null, modifier = Modifier.size(16.dp))
-          Spacer(modifier = Modifier.width(6.dp))
-          Text("Challenge", fontWeight = FontWeight.Bold, fontSize = 12.sp)
+          Icon(Icons.Filled.SportsEsports, contentDescription = null, modifier = Modifier.size(15.dp))
+          Spacer(modifier = Modifier.width(4.dp))
+          Text("Play", fontWeight = FontWeight.Bold, fontSize = 11.sp)
         }
       }
     }

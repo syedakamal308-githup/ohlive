@@ -26,10 +26,8 @@ class ExampleRobolectricTest {
   fun `verify OliveViewModel initial state`() {
     val viewModel = OliveViewModel()
     val state = viewModel.uiState.value
-    assertEquals(OliveTab.HOME, state.currentTab)
-    assertEquals(4, state.onlineUsers.size)
-    assertEquals(3, state.besties.size)
-    assertEquals(4, state.rooms.size)
+    assertEquals(OliveTab.CHATS, state.currentTab)
+    assertEquals(false, state.isLoggedIn)
   }
 }
 

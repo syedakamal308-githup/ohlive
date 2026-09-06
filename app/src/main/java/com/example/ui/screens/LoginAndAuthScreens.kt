@@ -10,6 +10,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -17,6 +18,9 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
@@ -25,12 +29,12 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.ArrowDropDown
+import androidx.compose.material.icons.filled.Chat
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Lock
-import androidx.compose.material.icons.filled.Phone
-import androidx.compose.material.icons.filled.QrCodeScanner
-import androidx.compose.material.icons.filled.Security
 import androidx.compose.material.icons.filled.Shield
+import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
@@ -44,35 +48,39 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
-import androidx.compose.material3.Switch
-import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.shadow
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
 import coil.request.ImageRequest
+import com.example.data.AnimeAvatarCatalog
 import com.example.data.CountryCode
+import com.example.data.RealBackendRepository
 import com.example.data.SampleData
 import com.example.model.AnimeAvatar
+import com.example.model.AuthSession
+import com.example.model.CompleteRegistrationResult
+import com.example.model.OtpRequestResult
 import com.example.model.User
+import com.example.model.VerifyOtpResult
 import com.example.ui.theme.NaturalBackground
 import com.example.ui.theme.NaturalCardBorder
 import com.example.ui.theme.NaturalOnBackground
@@ -80,31 +88,44 @@ import com.example.ui.theme.NaturalOnPrimary
 import com.example.ui.theme.NaturalOnSurfaceVariant
 import com.example.ui.theme.NaturalPrimary
 import com.example.ui.theme.NaturalPrimaryContainer
-import com.example.ui.theme.NaturalSecondary
 import com.example.ui.theme.NaturalSecondaryContainer
-import com.example.ui.theme.NaturalSurface
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 
 enum class AuthStep {
-  MAIN_SELECTION,
-  PHONE_INPUT,
-  OTP_VERIFICATION,
-  CREATE_PROFILE,
+  WELCOME,
+  REG_NAME,
+  REG_PHONE,
+  REG_OTP,
+  REG_USERNAME,
+  REG_AVATAR,
+  REG_SUCCESS,
+  LOGIN_PHONE,
+  LOGIN_ACCOUNT_NOT_FOUND,
+  LOGIN_OTP,
 }
 
 @Composable
 fun LoginAndAuthScreen(
-  onLoginSuccess: (User) -> Unit,
-  onScanQrClick: () -> Unit,
+  onLoginSuccess: (User, AuthSession?) -> Unit,
   modifier: Modifier = Modifier,
 ) {
-  var currentStep by remember { mutableStateOf(AuthStep.MAIN_SELECTION) }
+  val coroutineScope = rememberCoroutineScope()
+  var currentStep by remember { mutableStateOf(AuthStep.WELCOME) }
   var selectedCountry by remember { mutableStateOf(SampleData.countries.first()) }
-  var phoneNumberInput by remember { mutableStateOf("") }
-  var otpInput by remember { mutableStateOf("482913") }
-  var usernameInput by remember { mutableStateOf("Elena") }
-  var userBioInput by remember { mutableStateOf("Ambient sound lover & casual gamer 🌸") }
-  var selectedAvatar by remember { mutableStateOf(SampleData.animeAvatars[0]) }
-  var readReceiptsEnabled by remember { mutableStateOf(true) }
+  var nameInput by remember { mutableStateOf("") }
+  var phoneInput by remember { mutableStateOf("") }
+  var otpInput by remember { mutableStateOf("") }
+  var usernameInput by remember { mutableStateOf("") }
+  var selectedAvatar by remember { mutableStateOf<AnimeAvatar>(AnimeAvatarCatalog.avatars.first()) }
+  var registeredUserResult by remember { mutableStateOf<User?>(null) }
+  var registeredSessionResult by remember { mutableStateOf<AuthSession?>(null) }
+
+  var simulatedCarrierSms by remember { mutableStateOf<String?>(null) }
+  var errorMessage by remember { mutableStateOf<String?>(null) }
+  var isProcessing by remember { mutableStateOf(false) }
+
+  val fullFormattedPhone = "${selectedCountry.dialCode} ${phoneInput.trim()}"
 
   Box(
     modifier = modifier
@@ -112,74 +133,368 @@ fun LoginAndAuthScreen(
       .background(NaturalBackground),
   ) {
     when (currentStep) {
-      AuthStep.MAIN_SELECTION -> {
-        MainAuthChoiceView(
-          onContinuePhone = { currentStep = AuthStep.PHONE_INPUT },
-          onContinueGoogle = {
-            // Instant Google Auth simulation
-            val googleUser = SampleData.currentUser.copy(
-              id = "google_user_${System.currentTimeMillis()}",
-              name = "Elena Vance",
-              username = "@elena_google",
-            )
-            onLoginSuccess(googleUser)
+      AuthStep.WELCOME -> {
+        AuthWelcomeView(
+          onCreateAccountClick = {
+            errorMessage = null
+            nameInput = ""
+            phoneInput = ""
+            otpInput = ""
+            usernameInput = ""
+            currentStep = AuthStep.REG_NAME
           },
-          onScanQr = onScanQrClick,
-          onGuestLogin = {
-            onLoginSuccess(SampleData.currentUser)
+          onLoginClick = {
+            errorMessage = null
+            phoneInput = ""
+            otpInput = ""
+            currentStep = AuthStep.LOGIN_PHONE
           },
         )
       }
 
-      AuthStep.PHONE_INPUT -> {
-        PhoneRegistrationView(
+      AuthStep.REG_NAME -> {
+        AuthNameStepView(
+          name = nameInput,
+          onNameChange = {
+            nameInput = it
+            errorMessage = null
+          },
+          errorMessage = errorMessage,
+          isProcessing = isProcessing,
+          onContinue = {
+            if (nameInput.trim().length < 2) {
+              errorMessage = "Please enter your name (at least 2 characters)."
+            } else {
+              errorMessage = null
+              isProcessing = true
+              coroutineScope.launch {
+                delay(200)
+                isProcessing = false
+                currentStep = AuthStep.REG_PHONE
+              }
+            }
+          },
+          onBack = { currentStep = AuthStep.WELCOME },
+        )
+      }
+
+      AuthStep.REG_PHONE -> {
+        AuthPhoneStepView(
+          stepIndicator = "Step 2 of 5 • Phone Verification",
+          title = "Phone Number",
+          subtitle = "We'll send a 6-digit verification code to confirm your number.",
           selectedCountry = selectedCountry,
-          phoneNumber = phoneNumberInput,
+          phoneNumber = phoneInput,
           onCountrySelected = { selectedCountry = it },
-          onPhoneNumberChange = { phoneNumberInput = it },
-          onSendOtp = { currentStep = AuthStep.OTP_VERIFICATION },
-          onBack = { currentStep = AuthStep.MAIN_SELECTION },
-        )
-      }
-
-      AuthStep.OTP_VERIFICATION -> {
-        OtpVerificationView(
-          phoneNumber = "${selectedCountry.dialCode} $phoneNumberInput",
-          otpValue = otpInput,
-          onOtpChange = { otpInput = it },
-          onVerifySuccess = { currentStep = AuthStep.CREATE_PROFILE },
-          onBack = { currentStep = AuthStep.PHONE_INPUT },
-        )
-      }
-
-      AuthStep.CREATE_PROFILE -> {
-        CreateAnimeProfileView(
-          username = usernameInput,
-          bio = userBioInput,
-          selectedAvatar = selectedAvatar,
-          readReceipts = readReceiptsEnabled,
-          onUsernameChange = { usernameInput = it },
-          onBioChange = { userBioInput = it },
-          onAvatarSelected = { selectedAvatar = it },
-          onReadReceiptsToggle = { readReceiptsEnabled = it },
-          onCompleteProfile = {
-            val newUser = User(
-              id = "user_${System.currentTimeMillis()}",
-              name = usernameInput.ifBlank { "Lounge User" },
-              username = "@${usernameInput.lowercase().replace(" ", "_")}",
-              countryFlag = selectedCountry.flag,
-              avatarUrl = selectedAvatar.avatarUrl,
-              animeAvatarCategory = selectedAvatar.category,
-              status = "Online • Just joined",
-              isOnline = true,
-              bio = userBioInput,
-              location = "${selectedCountry.name}",
-              phone = "${selectedCountry.dialCode} $phoneNumberInput",
-              gamesWon = 0,
-              gamesPlayed = 0,
-            )
-            onLoginSuccess(newUser)
+          onPhoneChange = {
+            phoneInput = it
+            errorMessage = null
           },
+          errorMessage = errorMessage,
+          isProcessing = isProcessing,
+          buttonText = "SEND OTP",
+          processingText = "SENDING...",
+          onContinue = {
+            if (phoneInput.trim().length < 7) {
+              errorMessage = "Please enter a valid phone number."
+              return@AuthPhoneStepView
+            }
+            errorMessage = null
+            isProcessing = true
+            coroutineScope.launch {
+              delay(300)
+              val result = RealBackendRepository.requestOtp(
+                rawPhone = fullFormattedPhone,
+                isLogin = false,
+                name = nameInput,
+              )
+              isProcessing = false
+              when (result) {
+                is OtpRequestResult.Success -> {
+                  simulatedCarrierSms = result.generatedOtp
+                  otpInput = ""
+                  currentStep = AuthStep.REG_OTP
+                }
+                is OtpRequestResult.PhoneAlreadyRegistered -> {
+                  errorMessage = result.message
+                }
+                is OtpRequestResult.AccountNotFound -> {
+                  errorMessage = result.message
+                }
+                is OtpRequestResult.Error -> {
+                  errorMessage = result.message
+                }
+              }
+            }
+          },
+          onBack = { currentStep = AuthStep.REG_NAME },
+        )
+      }
+
+      AuthStep.REG_OTP -> {
+        AuthOtpStepView(
+          phoneNumber = fullFormattedPhone,
+          otp = otpInput,
+          onOtpChange = {
+            otpInput = it.take(6)
+            errorMessage = null
+          },
+          simulatedCarrierSms = simulatedCarrierSms,
+          errorMessage = errorMessage,
+          isProcessing = isProcessing,
+          onVerify = {
+            if (otpInput.trim().length != 6) {
+              errorMessage = "Please enter all 6 digits."
+              return@AuthOtpStepView
+            }
+            errorMessage = null
+            isProcessing = true
+            coroutineScope.launch {
+              delay(350)
+              val result = RealBackendRepository.verifyOtp(
+                rawPhone = fullFormattedPhone,
+                inputOtp = otpInput,
+              )
+              isProcessing = false
+              when (result) {
+                is VerifyOtpResult.RegistrationVerified -> {
+                  val baseHandle = nameInput.trim().lowercase().replace(" ", "_").filter { it.isLetterOrDigit() || it == '_' }
+                  usernameInput = "@${baseHandle.ifEmpty { "user" }}"
+                  currentStep = AuthStep.REG_USERNAME
+                }
+                is VerifyOtpResult.InvalidOtp -> {
+                  errorMessage = "Incorrect verification code. Please try again."
+                }
+                else -> {
+                  errorMessage = "Incorrect verification code. Please try again."
+                }
+              }
+            }
+          },
+          onResend = {
+            isProcessing = true
+            coroutineScope.launch {
+              delay(300)
+              val res = RealBackendRepository.requestOtp(fullFormattedPhone, isLogin = false, name = nameInput)
+              isProcessing = false
+              if (res is OtpRequestResult.Success) {
+                simulatedCarrierSms = res.generatedOtp
+              }
+            }
+          },
+          onBack = { currentStep = AuthStep.REG_PHONE },
+        )
+      }
+
+      AuthStep.REG_USERNAME -> {
+        AuthUsernameStepView(
+          username = usernameInput,
+          onUsernameChange = {
+            usernameInput = if (it.startsWith("@")) it else "@$it"
+            errorMessage = null
+          },
+          errorMessage = errorMessage,
+          isProcessing = isProcessing,
+          onContinue = {
+            val handle = usernameInput.removePrefix("@").trim()
+            if (handle.length < 3 || handle.length > 25) {
+              errorMessage = "Username must be between 3 and 25 characters."
+              return@AuthUsernameStepView
+            }
+            if (!handle.all { it.isLetterOrDigit() || it == '_' }) {
+              errorMessage = "Username can only contain letters, numbers, and underscores."
+              return@AuthUsernameStepView
+            }
+            isProcessing = true
+            coroutineScope.launch {
+              delay(200)
+              val taken = RealBackendRepository.registeredAccounts.value.values.any {
+                it.username.equals("@$handle", ignoreCase = true)
+              }
+              isProcessing = false
+              if (taken) {
+                errorMessage = "Username @$handle is already taken. Please choose another."
+              } else {
+                errorMessage = null
+                currentStep = AuthStep.REG_AVATAR
+              }
+            }
+          },
+          onBack = { currentStep = AuthStep.REG_OTP },
+        )
+      }
+
+      AuthStep.REG_AVATAR -> {
+        AuthAvatarStepView(
+          selectedAvatar = selectedAvatar,
+          onAvatarSelected = { selectedAvatar = it },
+          isProcessing = isProcessing,
+          onContinue = {
+            isProcessing = true
+            coroutineScope.launch {
+              delay(400)
+              val result = RealBackendRepository.completeRegistration(
+                name = nameInput,
+                rawPhone = fullFormattedPhone,
+                username = usernameInput,
+                avatar = selectedAvatar,
+              )
+              isProcessing = false
+              when (result) {
+                is CompleteRegistrationResult.Success -> {
+                  registeredUserResult = result.user
+                  registeredSessionResult = result.session
+                  currentStep = AuthStep.REG_SUCCESS
+                }
+                is CompleteRegistrationResult.Error -> {
+                  errorMessage = result.message
+                }
+              }
+            }
+          },
+          onBack = { currentStep = AuthStep.REG_USERNAME },
+        )
+      }
+
+      AuthStep.REG_SUCCESS -> {
+        val user = registeredUserResult ?: SampleData.defaultUser
+        AuthRegistrationSuccessView(
+          user = user,
+          onEnterApp = {
+            onLoginSuccess(user, registeredSessionResult)
+          },
+        )
+      }
+
+      AuthStep.LOGIN_PHONE -> {
+        AuthPhoneStepView(
+          stepIndicator = "Existing User • Sign In",
+          title = "Login",
+          subtitle = "Enter your registered phone number to access your account.",
+          selectedCountry = selectedCountry,
+          phoneNumber = phoneInput,
+          onCountrySelected = { selectedCountry = it },
+          onPhoneChange = {
+            phoneInput = it
+            errorMessage = null
+          },
+          errorMessage = errorMessage,
+          isProcessing = isProcessing,
+          buttonText = "CONTINUE",
+          processingText = "CHECKING...",
+          onContinue = {
+            if (phoneInput.trim().length < 7) {
+              errorMessage = "Please enter a valid phone number."
+              return@AuthPhoneStepView
+            }
+            errorMessage = null
+            isProcessing = true
+            coroutineScope.launch {
+              delay(350)
+              val isRegistered = RealBackendRepository.checkPhoneRegistered(fullFormattedPhone)
+              if (!isRegistered) {
+                isProcessing = false
+                currentStep = AuthStep.LOGIN_ACCOUNT_NOT_FOUND
+                return@launch
+              }
+
+              val result = RealBackendRepository.requestOtp(
+                rawPhone = fullFormattedPhone,
+                isLogin = true,
+              )
+              isProcessing = false
+              when (result) {
+                is OtpRequestResult.Success -> {
+                  simulatedCarrierSms = result.generatedOtp
+                  otpInput = ""
+                  currentStep = AuthStep.LOGIN_OTP
+                }
+                is OtpRequestResult.AccountNotFound -> {
+                  currentStep = AuthStep.LOGIN_ACCOUNT_NOT_FOUND
+                }
+                is OtpRequestResult.Error -> {
+                  errorMessage = result.message
+                }
+                else -> {
+                  errorMessage = "Unable to send verification code."
+                }
+              }
+            }
+          },
+          onBack = { currentStep = AuthStep.WELCOME },
+        )
+      }
+
+      AuthStep.LOGIN_ACCOUNT_NOT_FOUND -> {
+        AuthAccountNotFoundView(
+          phoneNumber = fullFormattedPhone,
+          onCreateAccount = {
+            errorMessage = null
+            nameInput = ""
+            otpInput = ""
+            currentStep = AuthStep.REG_NAME
+          },
+          onTryAnotherNumber = {
+            errorMessage = null
+            phoneInput = ""
+            currentStep = AuthStep.LOGIN_PHONE
+          },
+        )
+      }
+
+      AuthStep.LOGIN_OTP -> {
+        AuthOtpStepView(
+          phoneNumber = fullFormattedPhone,
+          otp = otpInput,
+          onOtpChange = {
+            otpInput = it.take(6)
+            errorMessage = null
+          },
+          simulatedCarrierSms = simulatedCarrierSms,
+          errorMessage = errorMessage,
+          isProcessing = isProcessing,
+          onVerify = {
+            if (otpInput.trim().length != 6) {
+              errorMessage = "Please enter all 6 digits."
+              return@AuthOtpStepView
+            }
+            errorMessage = null
+            isProcessing = true
+            coroutineScope.launch {
+              delay(350)
+              val result = RealBackendRepository.verifyOtp(
+                rawPhone = fullFormattedPhone,
+                inputOtp = otpInput,
+              )
+              isProcessing = false
+              when (result) {
+                is VerifyOtpResult.LoginSuccess -> {
+                  onLoginSuccess(result.user, result.session)
+                }
+                is VerifyOtpResult.InvalidOtp -> {
+                  errorMessage = "Incorrect verification code. Please try again."
+                }
+                is VerifyOtpResult.AccountNotFound -> {
+                  currentStep = AuthStep.LOGIN_ACCOUNT_NOT_FOUND
+                }
+                else -> {
+                  errorMessage = "Incorrect verification code. Please try again."
+                }
+              }
+            }
+          },
+          onResend = {
+            isProcessing = true
+            coroutineScope.launch {
+              delay(300)
+              val res = RealBackendRepository.requestOtp(fullFormattedPhone, isLogin = true)
+              isProcessing = false
+              if (res is OtpRequestResult.Success) {
+                simulatedCarrierSms = res.generatedOtp
+              }
+            }
+          },
+          onBack = { currentStep = AuthStep.LOGIN_PHONE },
         )
       }
     }
@@ -187,628 +502,1123 @@ fun LoginAndAuthScreen(
 }
 
 /**
- * 1. Main Welcome & Sign-In Options View
+ * 1. PRD Section 2: First Screen — Authentication Only
  */
 @Composable
-fun MainAuthChoiceView(
-  onContinuePhone: () -> Unit,
-  onContinueGoogle: () -> Unit,
-  onScanQr: () -> Unit,
-  onGuestLogin: () -> Unit,
+fun AuthWelcomeView(
+  onCreateAccountClick: () -> Unit,
+  onLoginClick: () -> Unit,
 ) {
   Column(
     modifier = Modifier
       .fillMaxSize()
-      .padding(horizontal = 24.dp, vertical = 32.dp)
-      .verticalScroll(rememberScrollState()),
+      .padding(horizontal = 28.dp, vertical = 36.dp)
+      .testTag("auth_welcome_view"),
     horizontalAlignment = Alignment.CenterHorizontally,
-    verticalArrangement = Arrangement.Center,
+    verticalArrangement = Arrangement.SpaceBetween,
   ) {
-    // App Logo & Branding
-    Surface(
-      shape = CircleShape,
-      color = NaturalPrimaryContainer,
-      modifier = Modifier
-        .size(96.dp)
-        .shadow(8.dp, CircleShape, ambientColor = NaturalPrimary.copy(alpha = 0.2f)),
+    Spacer(modifier = Modifier.height(16.dp))
+
+    // Centered Hero Branding
+    Column(
+      horizontalAlignment = Alignment.CenterHorizontally,
+      verticalArrangement = Arrangement.spacedBy(16.dp),
     ) {
-      Box(contentAlignment = Alignment.Center) {
-        Text("🌿", fontSize = 46.sp)
+      Surface(
+        shape = RoundedCornerShape(32.dp),
+        color = NaturalPrimary,
+        shadowElevation = 8.dp,
+        modifier = Modifier.size(96.dp),
+      ) {
+        Box(contentAlignment = Alignment.Center) {
+          Icon(
+            imageVector = Icons.Filled.Shield,
+            contentDescription = "App Logo",
+            tint = Color.White,
+            modifier = Modifier.size(54.dp),
+          )
+          Icon(
+            imageVector = Icons.Filled.Lock,
+            contentDescription = null,
+            tint = NaturalPrimary,
+            modifier = Modifier.size(24.dp),
+          )
+        }
+      }
+
+      Text(
+        text = "Welcome to OLIVE",
+        style = MaterialTheme.typography.headlineLarge.copy(
+          fontWeight = FontWeight.Bold,
+          color = NaturalPrimary,
+        ),
+        textAlign = TextAlign.Center,
+        modifier = Modifier.testTag("auth_welcome_title"),
+      )
+
+      Text(
+        text = "Private chatting for real contacts only",
+        style = MaterialTheme.typography.bodyLarge.copy(
+          color = NaturalOnSurfaceVariant,
+          fontWeight = FontWeight.Medium,
+        ),
+        textAlign = TextAlign.Center,
+      )
+
+      Surface(
+        shape = RoundedCornerShape(percent = 50),
+        color = NaturalPrimaryContainer.copy(alpha = 0.6f),
+        modifier = Modifier.padding(top = 4.dp),
+      ) {
+        Row(
+          modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp),
+          verticalAlignment = Alignment.CenterVertically,
+          horizontalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+          Icon(Icons.Filled.Lock, contentDescription = null, tint = NaturalPrimary, modifier = Modifier.size(14.dp))
+          Text(
+            text = "Mutual Contact Protection Active",
+            fontSize = 12.sp,
+            fontWeight = FontWeight.SemiBold,
+            color = NaturalPrimary,
+          )
+        }
       }
     }
 
-    Spacer(modifier = Modifier.height(20.dp))
-
-    Text(
-      text = "Welcome to OLIVE",
-      style = MaterialTheme.typography.headlineMedium.copy(
-        fontWeight = FontWeight.Black,
-        color = NaturalPrimary,
-        letterSpacing = 0.5.sp,
-      ),
-      modifier = Modifier.testTag("auth_welcome_title"),
-    )
-
-    Spacer(modifier = Modifier.height(8.dp))
-
-    Text(
-      text = "Simple, secure social chatting with anime avatars, private 6-digit rooms, and multiplayer games.",
-      style = MaterialTheme.typography.bodyMedium.copy(
-        color = NaturalOnSurfaceVariant,
-        textAlign = TextAlign.Center,
-      ),
-      modifier = Modifier.padding(horizontal = 16.dp),
-    )
-
-    Spacer(modifier = Modifier.height(36.dp))
-
-    // Action Buttons
+    // Strict 2-Button Action Bar: CREATE ACCOUNT and LOGIN
     Column(
       modifier = Modifier.fillMaxWidth(),
       verticalArrangement = Arrangement.spacedBy(14.dp),
     ) {
-      // 📱 Continue with Phone Number
       Button(
-        onClick = onContinuePhone,
+        onClick = onCreateAccountClick,
         shape = RoundedCornerShape(16.dp),
-        colors = ButtonDefaults.buttonColors(
-          containerColor = NaturalPrimary,
-          contentColor = NaturalOnPrimary,
-        ),
+        colors = ButtonDefaults.buttonColors(containerColor = NaturalPrimary),
         modifier = Modifier
           .fillMaxWidth()
-          .height(54.dp)
-          .testTag("auth_phone_button"),
+          .height(56.dp)
+          .testTag("create_account_button"),
       ) {
-        Row(
-          verticalAlignment = Alignment.CenterVertically,
-          horizontalArrangement = Arrangement.spacedBy(10.dp),
-        ) {
-          Icon(Icons.Filled.Phone, contentDescription = null)
-          Text("Continue with Phone Number", fontWeight = FontWeight.Bold, fontSize = 15.sp)
-        }
+        Text(
+          text = "CREATE ACCOUNT",
+          fontWeight = FontWeight.Bold,
+          letterSpacing = 1.sp,
+          fontSize = 15.sp,
+          color = NaturalOnPrimary,
+        )
       }
 
-      // 🔵 Continue with Google
       OutlinedButton(
-        onClick = onContinueGoogle,
+        onClick = onLoginClick,
         shape = RoundedCornerShape(16.dp),
-        colors = ButtonDefaults.outlinedButtonColors(
-          containerColor = Color.White,
-          contentColor = NaturalOnBackground,
-        ),
-        border = androidx.compose.foundation.BorderStroke(1.dp, NaturalCardBorder),
+        border = androidx.compose.foundation.BorderStroke(1.5.dp, NaturalPrimary),
+        colors = ButtonDefaults.outlinedButtonColors(containerColor = Color.White),
         modifier = Modifier
           .fillMaxWidth()
-          .height(54.dp)
-          .shadow(2.dp, RoundedCornerShape(16.dp))
-          .testTag("auth_google_button"),
+          .height(56.dp)
+          .testTag("login_button"),
       ) {
-        Row(
-          verticalAlignment = Alignment.CenterVertically,
-          horizontalArrangement = Arrangement.spacedBy(10.dp),
-        ) {
-          Text("🔵", fontSize = 18.sp)
-          Text("Continue with Google", fontWeight = FontWeight.Bold, fontSize = 15.sp)
+        Text(
+          text = "LOGIN",
+          fontWeight = FontWeight.Bold,
+          letterSpacing = 1.sp,
+          fontSize = 15.sp,
+          color = NaturalPrimary,
+        )
+      }
+    }
+  }
+}
+
+/**
+ * 2. PRD Section 3 Step 1: Name Step
+ */
+@Composable
+fun AuthNameStepView(
+  name: String,
+  onNameChange: (String) -> Unit,
+  errorMessage: String?,
+  isProcessing: Boolean,
+  onContinue: () -> Unit,
+  onBack: () -> Unit,
+) {
+  Column(
+    modifier = Modifier
+      .fillMaxSize()
+      .padding(horizontal = 24.dp, vertical = 20.dp),
+    verticalArrangement = Arrangement.SpaceBetween,
+  ) {
+    Column(verticalArrangement = Arrangement.spacedBy(20.dp)) {
+      Row(
+        modifier = Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically,
+      ) {
+        IconButton(onClick = onBack, modifier = Modifier.testTag("auth_back_button")) {
+          Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back", tint = NaturalPrimary)
         }
+        Spacer(modifier = Modifier.width(8.dp))
+        Text(
+          text = "Step 1 of 5 • Your Identity",
+          style = MaterialTheme.typography.labelMedium.copy(
+            color = NaturalPrimary,
+            fontWeight = FontWeight.Bold,
+          ),
+        )
       }
 
-      // 📷 Scan QR Code
-      OutlinedButton(
-        onClick = onScanQr,
-        shape = RoundedCornerShape(16.dp),
-        colors = ButtonDefaults.outlinedButtonColors(
-          containerColor = Color.White,
-          contentColor = NaturalPrimary,
-        ),
-        border = androidx.compose.foundation.BorderStroke(1.dp, NaturalCardBorder),
-        modifier = Modifier
-          .fillMaxWidth()
-          .height(54.dp)
-          .testTag("auth_scan_qr_button"),
-      ) {
-        Row(
-          verticalAlignment = Alignment.CenterVertically,
-          horizontalArrangement = Arrangement.spacedBy(10.dp),
-        ) {
-          Icon(Icons.Filled.QrCodeScanner, contentDescription = null, tint = NaturalPrimary)
-          Text("Scan QR Code to Login", fontWeight = FontWeight.Bold, fontSize = 15.sp)
-        }
+      Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Text(
+          text = "What's your name?",
+          style = MaterialTheme.typography.headlineMedium.copy(
+            fontWeight = FontWeight.Bold,
+            color = NaturalPrimary,
+          ),
+        )
+        Text(
+          text = "Enter your real full name or nickname so your mutual contacts can recognize you.",
+          style = MaterialTheme.typography.bodyMedium.copy(color = NaturalOnSurfaceVariant),
+        )
       }
 
-      // 🔐 Quick Demo / Sign In
-      Button(
-        onClick = onGuestLogin,
+      OutlinedTextField(
+        value = name,
+        onValueChange = onNameChange,
+        label = { Text("Your Name") },
+        placeholder = { Text("e.g. Ali Khan") },
+        singleLine = true,
+        keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Words),
+        isError = errorMessage != null,
         shape = RoundedCornerShape(16.dp),
-        colors = ButtonDefaults.buttonColors(
-          containerColor = NaturalSecondaryContainer,
-          contentColor = NaturalPrimary,
+        colors = OutlinedTextFieldDefaults.colors(
+          focusedBorderColor = NaturalPrimary,
+          unfocusedBorderColor = NaturalCardBorder,
+          focusedContainerColor = Color.White,
+          unfocusedContainerColor = Color.White,
         ),
         modifier = Modifier
           .fillMaxWidth()
-          .height(50.dp)
-          .testTag("auth_guest_button"),
-      ) {
-        Row(
-          verticalAlignment = Alignment.CenterVertically,
-          horizontalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-          Icon(Icons.Filled.Lock, contentDescription = null, modifier = Modifier.size(18.dp))
-          Text("Quick Demo Login (Elena)", fontWeight = FontWeight.SemiBold)
-        }
+          .testTag("name_input_field"),
+      )
+
+      if (errorMessage != null) {
+        Text(
+          text = errorMessage,
+          color = Color(0xFFBA1A1A),
+          style = MaterialTheme.typography.bodySmall,
+          modifier = Modifier.padding(start = 4.dp),
+        )
       }
     }
 
-    Spacer(modifier = Modifier.height(28.dp))
-
-    // Privacy notice
-    Row(
-      verticalAlignment = Alignment.CenterVertically,
-      horizontalArrangement = Arrangement.spacedBy(6.dp),
+    Button(
+      onClick = onContinue,
+      enabled = !isProcessing && name.trim().isNotBlank(),
+      shape = RoundedCornerShape(16.dp),
+      colors = ButtonDefaults.buttonColors(containerColor = NaturalPrimary),
+      modifier = Modifier
+        .fillMaxWidth()
+        .height(54.dp)
+        .testTag("name_continue_button"),
     ) {
-      Icon(Icons.Filled.Shield, contentDescription = null, tint = NaturalPrimary, modifier = Modifier.size(16.dp))
       Text(
-        text = "End-to-End Encrypted & Privacy Protected",
-        style = MaterialTheme.typography.labelSmall.copy(color = NaturalOnSurfaceVariant),
+        text = if (isProcessing) "CHECKING..." else "CONTINUE",
+        fontWeight = FontWeight.Bold,
+        letterSpacing = 1.sp,
+        fontSize = 15.sp,
       )
     }
   }
 }
 
 /**
- * 2. Phone Registration Screen
+ * 3. PRD Section 3 Step 2 & Section 6 Step 1: Phone Input View
  */
 @Composable
-fun PhoneRegistrationView(
+fun AuthPhoneStepView(
+  stepIndicator: String,
+  title: String,
+  subtitle: String,
   selectedCountry: CountryCode,
   phoneNumber: String,
   onCountrySelected: (CountryCode) -> Unit,
-  onPhoneNumberChange: (String) -> Unit,
-  onSendOtp: () -> Unit,
+  onPhoneChange: (String) -> Unit,
+  errorMessage: String?,
+  isProcessing: Boolean,
+  buttonText: String,
+  processingText: String,
+  onContinue: () -> Unit,
   onBack: () -> Unit,
 ) {
-  var countryDropdownOpen by remember { mutableStateOf(false) }
+  var showCountryPicker by remember { mutableStateOf(false) }
 
   Column(
     modifier = Modifier
       .fillMaxSize()
-      .padding(24.dp),
-    verticalArrangement = Arrangement.spacedBy(20.dp),
+      .padding(horizontal = 24.dp, vertical = 20.dp),
+    verticalArrangement = Arrangement.SpaceBetween,
   ) {
-    IconButton(onClick = onBack, modifier = Modifier.testTag("phone_reg_back_button")) {
-      Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back", tint = NaturalPrimary)
-    }
-
-    Text(
-      text = "Enter your phone number",
-      style = MaterialTheme.typography.headlineSmall.copy(
-        fontWeight = FontWeight.Bold,
-        color = NaturalPrimary,
-      ),
-    )
-
-    Text(
-      text = "OLIVE will send a one-time SMS verification code (OTP) to verify your account.",
-      style = MaterialTheme.typography.bodyMedium.copy(color = NaturalOnSurfaceVariant),
-    )
-
-    Spacer(modifier = Modifier.height(8.dp))
-
-    // Country Selector Dropdown
-    Box(modifier = Modifier.fillMaxWidth()) {
-      Surface(
-        shape = RoundedCornerShape(16.dp),
-        color = Color.White,
-        border = androidx.compose.foundation.BorderStroke(1.dp, NaturalCardBorder),
-        modifier = Modifier
-          .fillMaxWidth()
-          .clickable { countryDropdownOpen = true }
-          .testTag("country_picker_button"),
+    Column(verticalArrangement = Arrangement.spacedBy(20.dp)) {
+      Row(
+        modifier = Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically,
       ) {
-        Row(
-          modifier = Modifier
-            .fillMaxWidth()
-            .padding(horizontal = 16.dp, vertical = 14.dp),
-          horizontalArrangement = Arrangement.SpaceBetween,
-          verticalAlignment = Alignment.CenterVertically,
-        ) {
-          Text(
-            text = "${selectedCountry.flag}  ${selectedCountry.name} (${selectedCountry.dialCode})",
-            style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium),
-          )
-          Text("▼", color = NaturalPrimary, fontSize = 12.sp)
+        IconButton(onClick = onBack, modifier = Modifier.testTag("auth_back_button")) {
+          Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back", tint = NaturalPrimary)
         }
-      }
-
-      DropdownMenu(
-        expanded = countryDropdownOpen,
-        onDismissRequest = { countryDropdownOpen = false },
-      ) {
-        SampleData.countries.forEach { country ->
-          DropdownMenuItem(
-            text = { Text("${country.flag} ${country.name} (${country.dialCode})") },
-            onClick = {
-              onCountrySelected(country)
-              countryDropdownOpen = false
-            },
-          )
-        }
-      }
-    }
-
-    // Phone Number Input
-    OutlinedTextField(
-      value = phoneNumber,
-      onValueChange = onPhoneNumberChange,
-      label = { Text("Phone Number") },
-      placeholder = { Text("e.g. 555 0192") },
-      singleLine = true,
-      keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone),
-      shape = RoundedCornerShape(16.dp),
-      colors = OutlinedTextFieldDefaults.colors(
-        focusedBorderColor = NaturalPrimary,
-        unfocusedBorderColor = NaturalCardBorder,
-        focusedContainerColor = Color.White,
-        unfocusedContainerColor = Color.White,
-      ),
-      modifier = Modifier
-        .fillMaxWidth()
-        .testTag("phone_input_field"),
-    )
-
-    Spacer(modifier = Modifier.weight(1f))
-
-    Button(
-      onClick = onSendOtp,
-      shape = RoundedCornerShape(percent = 50),
-      colors = ButtonDefaults.buttonColors(
-        containerColor = NaturalPrimary,
-        contentColor = NaturalOnPrimary,
-      ),
-      modifier = Modifier
-        .fillMaxWidth()
-        .height(52.dp)
-        .testTag("send_otp_button"),
-    ) {
-      Text("Send Verification OTP", fontWeight = FontWeight.Bold, fontSize = 16.sp)
-    }
-  }
-}
-
-/**
- * 3. 6-Digit OTP Verification Screen
- */
-@Composable
-fun OtpVerificationView(
-  phoneNumber: String,
-  otpValue: String,
-  onOtpChange: (String) -> Unit,
-  onVerifySuccess: () -> Unit,
-  onBack: () -> Unit,
-) {
-  Column(
-    modifier = Modifier
-      .fillMaxSize()
-      .padding(24.dp),
-    verticalArrangement = Arrangement.spacedBy(20.dp),
-  ) {
-    IconButton(onClick = onBack, modifier = Modifier.testTag("otp_back_button")) {
-      Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back", tint = NaturalPrimary)
-    }
-
-    Text(
-      text = "Verify Code",
-      style = MaterialTheme.typography.headlineSmall.copy(
-        fontWeight = FontWeight.Bold,
-        color = NaturalPrimary,
-      ),
-    )
-
-    Text(
-      text = "Enter the 6-digit code sent to $phoneNumber",
-      style = MaterialTheme.typography.bodyMedium.copy(color = NaturalOnSurfaceVariant),
-    )
-
-    Spacer(modifier = Modifier.height(12.dp))
-
-    // 6-digit OTP Display Box
-    OutlinedTextField(
-      value = otpValue,
-      onValueChange = {
-        if (it.length <= 6) onOtpChange(it)
-      },
-      label = { Text("6-Digit Secret OTP") },
-      placeholder = { Text("482913") },
-      singleLine = true,
-      keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-      textStyle = MaterialTheme.typography.headlineMedium.copy(
-        fontWeight = FontWeight.Black,
-        fontFamily = FontFamily.Monospace,
-        letterSpacing = 8.sp,
-        textAlign = TextAlign.Center,
-        color = NaturalPrimary,
-      ),
-      shape = RoundedCornerShape(16.dp),
-      colors = OutlinedTextFieldDefaults.colors(
-        focusedBorderColor = NaturalPrimary,
-        unfocusedBorderColor = NaturalCardBorder,
-        focusedContainerColor = Color.White,
-        unfocusedContainerColor = Color.White,
-      ),
-      modifier = Modifier
-        .fillMaxWidth()
-        .testTag("otp_input_field"),
-    )
-
-    Text(
-      text = "Didn't receive code? Resend in 30s",
-      style = MaterialTheme.typography.labelSmall.copy(color = NaturalPrimary),
-      modifier = Modifier.align(Alignment.CenterHorizontally),
-    )
-
-    Spacer(modifier = Modifier.weight(1f))
-
-    Button(
-      onClick = onVerifySuccess,
-      enabled = otpValue.length >= 4,
-      shape = RoundedCornerShape(percent = 50),
-      colors = ButtonDefaults.buttonColors(
-        containerColor = NaturalPrimary,
-        contentColor = NaturalOnPrimary,
-      ),
-      modifier = Modifier
-        .fillMaxWidth()
-        .height(52.dp)
-        .testTag("verify_otp_button"),
-    ) {
-      Text("Verify & Continue", fontWeight = FontWeight.Bold, fontSize = 16.sp)
-    }
-  }
-}
-
-/**
- * 4. Create Your Profile View with Anime Avatars Picker (PRD Section 2 & 11)
- */
-@Composable
-fun CreateAnimeProfileView(
-  username: String,
-  bio: String,
-  selectedAvatar: AnimeAvatar,
-  readReceipts: Boolean,
-  onUsernameChange: (String) -> Unit,
-  onBioChange: (String) -> Unit,
-  onAvatarSelected: (AnimeAvatar) -> Unit,
-  onReadReceiptsToggle: (Boolean) -> Unit,
-  onCompleteProfile: () -> Unit,
-) {
-  Column(
-    modifier = Modifier
-      .fillMaxSize()
-      .padding(24.dp)
-      .verticalScroll(rememberScrollState()),
-    verticalArrangement = Arrangement.spacedBy(16.dp),
-  ) {
-    Text(
-      text = "Create Your Profile",
-      style = MaterialTheme.typography.headlineSmall.copy(
-        fontWeight = FontWeight.Bold,
-        color = NaturalPrimary,
-      ),
-    )
-
-    Text(
-      text = "Real human profile photos are not allowed. Choose your unique anime avatar persona!",
-      style = MaterialTheme.typography.bodySmall.copy(color = NaturalOnSurfaceVariant),
-    )
-
-    // Current Selected Avatar Preview
-    Box(
-      modifier = Modifier
-        .align(Alignment.CenterHorizontally)
-        .size(104.dp),
-      contentAlignment = Alignment.Center,
-    ) {
-      Box(
-        modifier = Modifier
-          .size(96.dp)
-          .clip(CircleShape)
-          .background(NaturalSecondaryContainer)
-          .border(3.dp, NaturalPrimary, CircleShape),
-        contentAlignment = Alignment.Center,
-      ) {
-        AsyncImage(
-          model = ImageRequest.Builder(LocalContext.current)
-            .data(selectedAvatar.avatarUrl)
-            .crossfade(true)
-            .build(),
-          contentDescription = selectedAvatar.name,
-          contentScale = ContentScale.Crop,
-          modifier = Modifier.fillMaxSize(),
+        Spacer(modifier = Modifier.width(8.dp))
+        Text(
+          text = stepIndicator,
+          style = MaterialTheme.typography.labelMedium.copy(
+            color = NaturalPrimary,
+            fontWeight = FontWeight.Bold,
+          ),
         )
       }
 
-      Surface(
-        shape = CircleShape,
-        color = NaturalPrimary,
-        modifier = Modifier
-          .size(28.dp)
-          .align(Alignment.BottomEnd),
-      ) {
-        Box(contentAlignment = Alignment.Center) {
-          Text(selectedAvatar.emoji, fontSize = 14.sp)
-        }
+      Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Text(
+          text = title,
+          style = MaterialTheme.typography.headlineMedium.copy(
+            fontWeight = FontWeight.Bold,
+            color = NaturalPrimary,
+          ),
+        )
+        Text(
+          text = subtitle,
+          style = MaterialTheme.typography.bodyMedium.copy(color = NaturalOnSurfaceVariant),
+        )
       }
-    }
 
-    Text(
-      text = "Selected: ${selectedAvatar.name} (${selectedAvatar.category})",
-      style = MaterialTheme.typography.labelMedium.copy(
-        fontWeight = FontWeight.Bold,
-        color = NaturalPrimary,
-      ),
-      modifier = Modifier.align(Alignment.CenterHorizontally),
-    )
-
-    // Anime Avatar Picker Carousel
-    Text(
-      text = "CHOOSE ANIME AVATAR STYLE",
-      style = MaterialTheme.typography.labelSmall.copy(
-        fontWeight = FontWeight.Bold,
-        letterSpacing = 1.sp,
-        color = NaturalOnSurfaceVariant,
-      ),
-    )
-
-    LazyRow(
-      horizontalArrangement = Arrangement.spacedBy(10.dp),
-      contentPadding = PaddingValues(horizontal = 4.dp),
-    ) {
-      items(SampleData.animeAvatars) { avatar ->
-        val isSelected = avatar.id == selectedAvatar.id
-        Card(
-          shape = RoundedCornerShape(16.dp),
-          colors = CardDefaults.cardColors(
-            containerColor = if (isSelected) NaturalPrimaryContainer else Color.White,
-          ),
-          border = androidx.compose.foundation.BorderStroke(
-            width = if (isSelected) 2.dp else 1.dp,
-            color = if (isSelected) NaturalPrimary else NaturalCardBorder,
-          ),
-          modifier = Modifier
-            .width(86.dp)
-            .clickable { onAvatarSelected(avatar) }
-            .testTag("avatar_option_${avatar.id}"),
-        ) {
-          Column(
-            modifier = Modifier.padding(8.dp),
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(4.dp),
+      // Phone Input Box with Country Code Dropdown
+      Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+      ) {
+        // Country Selector Pill
+        Box {
+          Surface(
+            shape = RoundedCornerShape(16.dp),
+            color = Color.White,
+            border = androidx.compose.foundation.BorderStroke(1.dp, NaturalCardBorder),
+            modifier = Modifier
+              .height(56.dp)
+              .clickable { showCountryPicker = true }
+              .testTag("phone_country_selector"),
           ) {
-            Box(
-              modifier = Modifier
-                .size(54.dp)
-                .clip(CircleShape)
-                .background(NaturalSecondaryContainer),
+            Row(
+              modifier = Modifier.padding(horizontal = 12.dp),
+              verticalAlignment = Alignment.CenterVertically,
+              horizontalArrangement = Arrangement.spacedBy(4.dp),
             ) {
-              AsyncImage(
-                model = ImageRequest.Builder(LocalContext.current)
-                  .data(avatar.avatarUrl)
-                  .crossfade(true)
-                  .build(),
-                contentDescription = avatar.name,
-                contentScale = ContentScale.Crop,
-                modifier = Modifier.fillMaxSize(),
+              Text(selectedCountry.flag, fontSize = 20.sp)
+              Text(
+                selectedCountry.dialCode,
+                fontWeight = FontWeight.Bold,
+                color = NaturalPrimary,
+                fontSize = 15.sp,
+              )
+              Icon(Icons.Filled.ArrowDropDown, contentDescription = null, tint = NaturalPrimary)
+            }
+          }
+
+          DropdownMenu(
+            expanded = showCountryPicker,
+            onDismissRequest = { showCountryPicker = false },
+          ) {
+            SampleData.countries.forEach { country ->
+              DropdownMenuItem(
+                text = { Text("${country.flag} ${country.name} (${country.dialCode})") },
+                onClick = {
+                  onCountrySelected(country)
+                  showCountryPicker = false
+                },
               )
             }
+          }
+        }
+
+        // Phone Digits
+        OutlinedTextField(
+          value = phoneNumber,
+          onValueChange = onPhoneChange,
+          placeholder = { Text("300 1234567") },
+          singleLine = true,
+          keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone),
+          shape = RoundedCornerShape(16.dp),
+          colors = OutlinedTextFieldDefaults.colors(
+            focusedBorderColor = NaturalPrimary,
+            unfocusedBorderColor = NaturalCardBorder,
+            focusedContainerColor = Color.White,
+            unfocusedContainerColor = Color.White,
+          ),
+          modifier = Modifier
+            .weight(1f)
+            .height(56.dp)
+            .testTag("phone_input_field"),
+        )
+      }
+
+      if (errorMessage != null) {
+        Card(
+          shape = RoundedCornerShape(12.dp),
+          colors = CardDefaults.cardColors(containerColor = Color(0xFFFDE8E8)),
+          modifier = Modifier.fillMaxWidth(),
+        ) {
+          Row(
+            modifier = Modifier.padding(12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+          ) {
+            Icon(Icons.Filled.Warning, contentDescription = null, tint = Color(0xFFBA1A1A), modifier = Modifier.size(18.dp))
             Text(
-              text = avatar.name,
-              style = MaterialTheme.typography.labelSmall.copy(
-                fontSize = 10.sp,
-                fontWeight = FontWeight.Bold,
-              ),
-              maxLines = 1,
-            )
-            Text(
-              text = avatar.category,
-              style = MaterialTheme.typography.labelSmall.copy(
-                fontSize = 8.sp,
-                color = NaturalOnSurfaceVariant,
-              ),
-              maxLines = 1,
+              text = errorMessage,
+              color = Color(0xFFBA1A1A),
+              style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.Medium),
             )
           }
         }
       }
     }
 
-    // Username Field
-    OutlinedTextField(
-      value = username,
-      onValueChange = onUsernameChange,
-      label = { Text("Display Name") },
-      placeholder = { Text("e.g. Elena") },
-      singleLine = true,
-      shape = RoundedCornerShape(14.dp),
-      colors = OutlinedTextFieldDefaults.colors(
-        focusedBorderColor = NaturalPrimary,
-        unfocusedBorderColor = NaturalCardBorder,
-        focusedContainerColor = Color.White,
-        unfocusedContainerColor = Color.White,
-      ),
+    Button(
+      onClick = onContinue,
+      enabled = !isProcessing && phoneNumber.trim().length >= 7,
+      shape = RoundedCornerShape(16.dp),
+      colors = ButtonDefaults.buttonColors(containerColor = NaturalPrimary),
       modifier = Modifier
         .fillMaxWidth()
-        .testTag("profile_setup_name_input"),
-    )
-
-    // Bio Field
-    OutlinedTextField(
-      value = bio,
-      onValueChange = onBioChange,
-      label = { Text("Bio / Status") },
-      placeholder = { Text("What are you up to?") },
-      maxLines = 2,
-      shape = RoundedCornerShape(14.dp),
-      colors = OutlinedTextFieldDefaults.colors(
-        focusedBorderColor = NaturalPrimary,
-        unfocusedBorderColor = NaturalCardBorder,
-        focusedContainerColor = Color.White,
-        unfocusedContainerColor = Color.White,
-      ),
-      modifier = Modifier
-        .fillMaxWidth()
-        .testTag("profile_setup_bio_input"),
-    )
-
-    // Privacy Quick Toggle
-    Surface(
-      shape = RoundedCornerShape(14.dp),
-      color = Color.White,
-      border = androidx.compose.foundation.BorderStroke(1.dp, NaturalCardBorder),
-      modifier = Modifier.fillMaxWidth(),
+        .height(54.dp)
+        .testTag("phone_send_otp_button"),
     ) {
+      Text(
+        text = if (isProcessing) processingText else buttonText,
+        fontWeight = FontWeight.Bold,
+        letterSpacing = 1.sp,
+        fontSize = 15.sp,
+      )
+    }
+  }
+}
+
+/**
+ * 4. PRD Section 3 Step 3 & Section 6 Step 3: 6-Digit OTP Verification View
+ */
+@Composable
+fun AuthOtpStepView(
+  phoneNumber: String,
+  otp: String,
+  onOtpChange: (String) -> Unit,
+  simulatedCarrierSms: String?,
+  errorMessage: String?,
+  isProcessing: Boolean,
+  onVerify: () -> Unit,
+  onResend: () -> Unit,
+  onBack: () -> Unit,
+) {
+  Column(
+    modifier = Modifier
+      .fillMaxSize()
+      .padding(horizontal = 24.dp, vertical = 20.dp),
+    verticalArrangement = Arrangement.SpaceBetween,
+  ) {
+    Column(verticalArrangement = Arrangement.spacedBy(18.dp)) {
       Row(
-        modifier = Modifier
-          .fillMaxWidth()
-          .padding(14.dp),
-        horizontalArrangement = Arrangement.SpaceBetween,
+        modifier = Modifier.fillMaxWidth(),
         verticalAlignment = Alignment.CenterVertically,
       ) {
-        Column {
-          Text(
-            text = "Read Receipts",
-            style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Bold),
-          )
-          Text(
-            text = "Let friends see when you read their messages",
-            style = MaterialTheme.typography.bodySmall.copy(color = NaturalOnSurfaceVariant),
-          )
+        IconButton(onClick = onBack, modifier = Modifier.testTag("auth_back_button")) {
+          Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back", tint = NaturalPrimary)
         }
-        Switch(
-          checked = readReceipts,
-          onCheckedChange = onReadReceiptsToggle,
-          colors = SwitchDefaults.colors(
-            checkedThumbColor = NaturalOnPrimary,
-            checkedTrackColor = NaturalPrimary,
+        Spacer(modifier = Modifier.width(8.dp))
+        Text(
+          text = "Verification Code",
+          style = MaterialTheme.typography.labelMedium.copy(
+            color = NaturalPrimary,
+            fontWeight = FontWeight.Bold,
           ),
+        )
+      }
+
+      // Simulated Incoming Carrier SMS Banner
+      if (simulatedCarrierSms != null) {
+        Card(
+          shape = RoundedCornerShape(16.dp),
+          colors = CardDefaults.cardColors(containerColor = NaturalPrimaryContainer),
+          modifier = Modifier
+            .fillMaxWidth()
+            .testTag("otp_carrier_sms_banner"),
+        ) {
+          Column(
+            modifier = Modifier.padding(14.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp),
+          ) {
+            Row(
+              modifier = Modifier.fillMaxWidth(),
+              horizontalArrangement = Arrangement.SpaceBetween,
+              verticalAlignment = Alignment.CenterVertically,
+            ) {
+              Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+              ) {
+                Icon(Icons.Filled.Chat, contentDescription = null, tint = NaturalPrimary, modifier = Modifier.size(16.dp))
+                Text("Messages • Now", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = NaturalPrimary)
+              }
+              Surface(
+                shape = RoundedCornerShape(8.dp),
+                color = NaturalPrimary,
+                modifier = Modifier
+                  .clickable { onOtpChange(simulatedCarrierSms) }
+                  .testTag("otp_autofill_button"),
+              ) {
+                Text(
+                  text = "Autofill [ $simulatedCarrierSms ]",
+                  fontSize = 11.sp,
+                  fontWeight = FontWeight.Bold,
+                  color = Color.White,
+                  modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                )
+              }
+            }
+            Text(
+              text = "Your OLIVE verification code is $simulatedCarrierSms. Valid for 5 minutes. Do not share with anyone.",
+              fontSize = 12.sp,
+              color = NaturalOnBackground,
+            )
+          }
+        }
+      }
+
+      Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Text(
+          text = "Enter 6-digit verification code",
+          style = MaterialTheme.typography.headlineSmall.copy(
+            fontWeight = FontWeight.Bold,
+            color = NaturalPrimary,
+          ),
+        )
+        Text(
+          text = "Sent via SMS to $phoneNumber",
+          style = MaterialTheme.typography.bodyMedium.copy(color = NaturalOnSurfaceVariant),
+        )
+      }
+
+      // 6-digit input
+      OutlinedTextField(
+        value = otp,
+        onValueChange = onOtpChange,
+        placeholder = { Text("• • • • • •") },
+        singleLine = true,
+        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
+        isError = errorMessage != null,
+        shape = RoundedCornerShape(16.dp),
+        textStyle = MaterialTheme.typography.titleLarge.copy(
+          textAlign = TextAlign.Center,
+          fontFamily = FontFamily.Monospace,
+          letterSpacing = 8.sp,
+          fontWeight = FontWeight.Bold,
+        ),
+        colors = OutlinedTextFieldDefaults.colors(
+          focusedBorderColor = NaturalPrimary,
+          unfocusedBorderColor = NaturalCardBorder,
+          focusedContainerColor = Color.White,
+          unfocusedContainerColor = Color.White,
+        ),
+        modifier = Modifier
+          .fillMaxWidth()
+          .testTag("otp_input_field"),
+      )
+
+      if (errorMessage != null) {
+        Card(
+          shape = RoundedCornerShape(12.dp),
+          colors = CardDefaults.cardColors(containerColor = Color(0xFFFDE8E8)),
+          modifier = Modifier.fillMaxWidth(),
+        ) {
+          Row(
+            modifier = Modifier.padding(12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+          ) {
+            Icon(Icons.Filled.Warning, contentDescription = null, tint = Color(0xFFBA1A1A), modifier = Modifier.size(18.dp))
+            Text(
+              text = errorMessage,
+              color = Color(0xFFBA1A1A),
+              style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.Bold),
+            )
+          }
+        }
+      }
+
+      Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.Center,
+      ) {
+        Text(
+          text = "Didn't receive code? Resend OTP",
+          color = NaturalPrimary,
+          fontWeight = FontWeight.Bold,
+          fontSize = 13.sp,
+          modifier = Modifier
+            .clickable { onResend() }
+            .padding(8.dp)
+            .testTag("otp_resend_button"),
         )
       }
     }
 
-    Spacer(modifier = Modifier.height(10.dp))
-
     Button(
-      onClick = onCompleteProfile,
-      shape = RoundedCornerShape(percent = 50),
-      colors = ButtonDefaults.buttonColors(
-        containerColor = NaturalPrimary,
-        contentColor = NaturalOnPrimary,
-      ),
+      onClick = onVerify,
+      enabled = !isProcessing && otp.trim().length == 6,
+      shape = RoundedCornerShape(16.dp),
+      colors = ButtonDefaults.buttonColors(containerColor = NaturalPrimary),
       modifier = Modifier
         .fillMaxWidth()
-        .height(52.dp)
-        .testTag("complete_profile_button"),
+        .height(54.dp)
+        .testTag("otp_verify_button"),
     ) {
-      Text("Enter OLIVE Chat 🌿", fontWeight = FontWeight.Bold, fontSize = 16.sp)
+      Text(
+        text = if (isProcessing) "VERIFYING..." else "VERIFY",
+        fontWeight = FontWeight.Bold,
+        letterSpacing = 1.sp,
+        fontSize = 15.sp,
+      )
+    }
+  }
+}
+
+/**
+ * 5. PRD Section 4 Step 4A: Username Setup
+ */
+@Composable
+fun AuthUsernameStepView(
+  username: String,
+  onUsernameChange: (String) -> Unit,
+  errorMessage: String?,
+  isProcessing: Boolean,
+  onContinue: () -> Unit,
+  onBack: () -> Unit,
+) {
+  Column(
+    modifier = Modifier
+      .fillMaxSize()
+      .padding(horizontal = 24.dp, vertical = 20.dp),
+    verticalArrangement = Arrangement.SpaceBetween,
+  ) {
+    Column(verticalArrangement = Arrangement.spacedBy(20.dp)) {
+      Row(
+        modifier = Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically,
+      ) {
+        IconButton(onClick = onBack, modifier = Modifier.testTag("auth_back_button")) {
+          Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back", tint = NaturalPrimary)
+        }
+        Spacer(modifier = Modifier.width(8.dp))
+        Text(
+          text = "Step 4 of 5 • Choose Username",
+          style = MaterialTheme.typography.labelMedium.copy(
+            color = NaturalPrimary,
+            fontWeight = FontWeight.Bold,
+          ),
+        )
+      }
+
+      Surface(
+        shape = RoundedCornerShape(14.dp),
+        color = NaturalPrimaryContainer,
+        modifier = Modifier.fillMaxWidth(),
+      ) {
+        Row(
+          modifier = Modifier.padding(14.dp),
+          verticalAlignment = Alignment.CenterVertically,
+          horizontalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+          Icon(Icons.Filled.CheckCircle, contentDescription = null, tint = NaturalPrimary)
+          Column {
+            Text("ACCOUNT VERIFIED ✓", fontWeight = FontWeight.Bold, color = NaturalPrimary, fontSize = 13.sp)
+            Text("Phone verified successfully. Now claim your handle.", fontSize = 11.sp, color = NaturalOnSurfaceVariant)
+          }
+        }
+      }
+
+      Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Text(
+          text = "Choose Username",
+          style = MaterialTheme.typography.headlineMedium.copy(
+            fontWeight = FontWeight.Bold,
+            color = NaturalPrimary,
+          ),
+        )
+        Text(
+          text = "Must be unique. 3-25 alphanumeric characters or underscores.",
+          style = MaterialTheme.typography.bodyMedium.copy(color = NaturalOnSurfaceVariant),
+        )
+      }
+
+      OutlinedTextField(
+        value = username,
+        onValueChange = onUsernameChange,
+        label = { Text("Handle") },
+        placeholder = { Text("@your_handle") },
+        singleLine = true,
+        isError = errorMessage != null,
+        shape = RoundedCornerShape(16.dp),
+        colors = OutlinedTextFieldDefaults.colors(
+          focusedBorderColor = NaturalPrimary,
+          unfocusedBorderColor = NaturalCardBorder,
+          focusedContainerColor = Color.White,
+          unfocusedContainerColor = Color.White,
+        ),
+        modifier = Modifier
+          .fillMaxWidth()
+          .testTag("username_input_field"),
+      )
+
+      if (errorMessage != null) {
+        Text(
+          text = errorMessage,
+          color = Color(0xFFBA1A1A),
+          style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.Bold),
+          modifier = Modifier.padding(start = 4.dp),
+        )
+      }
+    }
+
+    Button(
+      onClick = onContinue,
+      enabled = !isProcessing && username.trim().length >= 3,
+      shape = RoundedCornerShape(16.dp),
+      colors = ButtonDefaults.buttonColors(containerColor = NaturalPrimary),
+      modifier = Modifier
+        .fillMaxWidth()
+        .height(54.dp)
+        .testTag("username_continue_button"),
+    ) {
+      Text(
+        text = if (isProcessing) "CHECKING..." else "CONTINUE",
+        fontWeight = FontWeight.Bold,
+        letterSpacing = 1.sp,
+        fontSize = 15.sp,
+      )
+    }
+  }
+}
+
+/**
+ * 6. PRD Section 4 Step 4B: Choose Anime Avatar View
+ */
+@Composable
+fun AuthAvatarStepView(
+  selectedAvatar: AnimeAvatar,
+  onAvatarSelected: (AnimeAvatar) -> Unit,
+  isProcessing: Boolean,
+  onContinue: () -> Unit,
+  onBack: () -> Unit,
+) {
+  var selectedSeries by remember { mutableStateOf("All") }
+  val allSeries = remember {
+    listOf("All") + AnimeAvatarCatalog.seriesList.filter { !it.contains("Popular") && !it.contains("Trending") }
+  }
+
+  val filteredAvatars = remember(selectedSeries) {
+    if (selectedSeries == "All") {
+      AnimeAvatarCatalog.avatars
+    } else {
+      AnimeAvatarCatalog.avatars.filter { it.series.contains(selectedSeries, ignoreCase = true) }
+    }
+  }
+
+  Column(
+    modifier = Modifier
+      .fillMaxSize()
+      .padding(horizontal = 20.dp, vertical = 16.dp),
+    verticalArrangement = Arrangement.SpaceBetween,
+  ) {
+    Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
+      Row(
+        modifier = Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically,
+      ) {
+        IconButton(onClick = onBack, modifier = Modifier.testTag("auth_back_button")) {
+          Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back", tint = NaturalPrimary)
+        }
+        Spacer(modifier = Modifier.width(8.dp))
+        Text(
+          text = "Step 5 of 5 • Anime Avatar",
+          style = MaterialTheme.typography.labelMedium.copy(
+            color = NaturalPrimary,
+            fontWeight = FontWeight.Bold,
+          ),
+        )
+      }
+
+      Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        Text(
+          text = "CHOOSE YOUR ANIME AVATAR",
+          style = MaterialTheme.typography.headlineSmall.copy(
+            fontWeight = FontWeight.Bold,
+            color = NaturalPrimary,
+          ),
+        )
+        Text(
+          text = "Selected: ${selectedAvatar.name} (${selectedAvatar.series})",
+          style = MaterialTheme.typography.bodyMedium.copy(
+            color = NaturalPrimary,
+            fontWeight = FontWeight.SemiBold,
+          ),
+        )
+      }
+
+      // Series Filter Tabs
+      LazyRow(
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        contentPadding = PaddingValues(vertical = 4.dp),
+      ) {
+        items(allSeries) { series ->
+          val isSelected = selectedSeries == series
+          Surface(
+            shape = RoundedCornerShape(percent = 50),
+            color = if (isSelected) NaturalPrimary else Color.White,
+            border = androidx.compose.foundation.BorderStroke(1.dp, NaturalCardBorder),
+            modifier = Modifier.clickable { selectedSeries = series },
+          ) {
+            Text(
+              text = series,
+              fontSize = 12.sp,
+              fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
+              color = if (isSelected) Color.White else NaturalOnSurfaceVariant,
+              modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
+            )
+          }
+        }
+      }
+
+      // Anime Avatars Grid
+      LazyVerticalGrid(
+        columns = GridCells.Fixed(4),
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
+        modifier = Modifier
+          .fillMaxWidth()
+          .height(340.dp),
+      ) {
+        items(
+          items = filteredAvatars,
+          key = { it.id },
+        ) { avatar ->
+          val isSelected = selectedAvatar.id == avatar.id
+          Card(
+            shape = RoundedCornerShape(16.dp),
+            colors = CardDefaults.cardColors(containerColor = if (isSelected) NaturalPrimaryContainer else Color.White),
+            border = androidx.compose.foundation.BorderStroke(
+              width = if (isSelected) 2.5.dp else 1.dp,
+              color = if (isSelected) NaturalPrimary else NaturalCardBorder,
+            ),
+            modifier = Modifier
+              .aspectRatio(0.85f)
+              .clickable { onAvatarSelected(avatar) }
+              .testTag("avatar_item_${avatar.id}"),
+          ) {
+            Column(
+              modifier = Modifier
+                .fillMaxSize()
+                .padding(6.dp),
+              horizontalAlignment = Alignment.CenterHorizontally,
+              verticalArrangement = Arrangement.Center,
+            ) {
+              Box(
+                modifier = Modifier
+                  .size(50.dp)
+                  .clip(CircleShape)
+                  .background(NaturalSecondaryContainer),
+                contentAlignment = Alignment.Center,
+              ) {
+                AsyncImage(
+                  model = ImageRequest.Builder(LocalContext.current)
+                    .data(avatar.avatarUrl)
+                    .crossfade(true)
+                    .build(),
+                  contentDescription = avatar.name,
+                  contentScale = ContentScale.Crop,
+                  modifier = Modifier.fillMaxSize(),
+                )
+              }
+              Spacer(modifier = Modifier.height(4.dp))
+              Text(
+                text = avatar.name,
+                fontSize = 10.sp,
+                fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Normal,
+                maxLines = 1,
+                textAlign = TextAlign.Center,
+                color = if (isSelected) NaturalPrimary else NaturalOnBackground,
+              )
+            }
+          }
+        }
+      }
+    }
+
+    Button(
+      onClick = onContinue,
+      enabled = !isProcessing,
+      shape = RoundedCornerShape(16.dp),
+      colors = ButtonDefaults.buttonColors(containerColor = NaturalPrimary),
+      modifier = Modifier
+        .fillMaxWidth()
+        .height(54.dp)
+        .testTag("avatar_continue_button"),
+    ) {
+      Text(
+        text = if (isProcessing) "CREATING ACCOUNT..." else "CONTINUE",
+        fontWeight = FontWeight.Bold,
+        letterSpacing = 1.sp,
+        fontSize = 15.sp,
+      )
+    }
+  }
+}
+
+/**
+ * 7. PRD Section 5: Registration Complete View
+ */
+@Composable
+fun AuthRegistrationSuccessView(
+  user: User,
+  onEnterApp: () -> Unit,
+) {
+  Column(
+    modifier = Modifier
+      .fillMaxSize()
+      .padding(horizontal = 28.dp, vertical = 40.dp)
+      .testTag("auth_success_view"),
+    horizontalAlignment = Alignment.CenterHorizontally,
+    verticalArrangement = Arrangement.SpaceBetween,
+  ) {
+    Spacer(modifier = Modifier.height(10.dp))
+
+    Column(
+      horizontalAlignment = Alignment.CenterHorizontally,
+      verticalArrangement = Arrangement.spacedBy(16.dp),
+    ) {
+      // Big Celebration Checkmark
+      Surface(
+        shape = CircleShape,
+        color = Color(0xFF2E7D32),
+        modifier = Modifier.size(80.dp),
+        shadowElevation = 6.dp,
+      ) {
+        Box(contentAlignment = Alignment.Center) {
+          Icon(Icons.Filled.CheckCircle, contentDescription = null, tint = Color.White, modifier = Modifier.size(50.dp))
+        }
+      }
+
+      Text(
+        text = "✓ ACCOUNT CREATED",
+        style = MaterialTheme.typography.titleMedium.copy(
+          fontWeight = FontWeight.Bold,
+          color = Color(0xFF2E7D32),
+          letterSpacing = 1.2.sp,
+        ),
+      )
+
+      Text(
+        text = "Welcome, ${user.name}!",
+        style = MaterialTheme.typography.headlineMedium.copy(
+          fontWeight = FontWeight.Bold,
+          color = NaturalPrimary,
+        ),
+        textAlign = TextAlign.Center,
+      )
+
+      Text(
+        text = "Your account is ready. You can now chat securely with verified mutual contacts.",
+        style = MaterialTheme.typography.bodyMedium.copy(
+          color = NaturalOnSurfaceVariant,
+          textAlign = TextAlign.Center,
+        ),
+      )
+
+      // Profile Summary Card
+      Card(
+        shape = RoundedCornerShape(22.dp),
+        colors = CardDefaults.cardColors(containerColor = Color.White),
+        border = androidx.compose.foundation.BorderStroke(1.dp, NaturalCardBorder),
+        modifier = Modifier.fillMaxWidth(),
+      ) {
+        Row(
+          modifier = Modifier
+            .fillMaxWidth()
+            .padding(18.dp),
+          verticalAlignment = Alignment.CenterVertically,
+          horizontalArrangement = Arrangement.spacedBy(14.dp),
+        ) {
+          Box(
+            modifier = Modifier
+              .size(60.dp)
+              .clip(CircleShape)
+              .border(2.dp, NaturalPrimary, CircleShape),
+          ) {
+            AsyncImage(
+              model = ImageRequest.Builder(LocalContext.current)
+                .data(user.avatarUrl)
+                .crossfade(true)
+                .build(),
+              contentDescription = user.name,
+              contentScale = ContentScale.Crop,
+              modifier = Modifier.fillMaxSize(),
+            )
+          }
+
+          Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+            Text(
+              text = "${user.name} ${user.countryFlag}",
+              fontWeight = FontWeight.Bold,
+              color = NaturalPrimary,
+              fontSize = 17.sp,
+            )
+            Text(
+              text = user.username,
+              fontSize = 13.sp,
+              color = NaturalOnSurfaceVariant,
+              fontWeight = FontWeight.Medium,
+            )
+            Text(
+              text = user.phone,
+              fontSize = 12.sp,
+              fontFamily = FontFamily.Monospace,
+              color = NaturalOnSurfaceVariant,
+            )
+          }
+        }
+      }
+    }
+
+    Button(
+      onClick = onEnterApp,
+      shape = RoundedCornerShape(16.dp),
+      colors = ButtonDefaults.buttonColors(containerColor = NaturalPrimary),
+      modifier = Modifier
+        .fillMaxWidth()
+        .height(56.dp)
+        .testTag("enter_app_button"),
+    ) {
+      Text(
+        text = "ENTER APP",
+        fontWeight = FontWeight.Bold,
+        letterSpacing = 1.2.sp,
+        fontSize = 16.sp,
+        color = NaturalOnPrimary,
+      )
+    }
+  }
+}
+
+/**
+ * 8. PRD Section 7: Account Not Found View
+ */
+@Composable
+fun AuthAccountNotFoundView(
+  phoneNumber: String,
+  onCreateAccount: () -> Unit,
+  onTryAnotherNumber: () -> Unit,
+) {
+  Column(
+    modifier = Modifier
+      .fillMaxSize()
+      .padding(horizontal = 28.dp, vertical = 36.dp)
+      .testTag("account_not_found_view"),
+    horizontalAlignment = Alignment.CenterHorizontally,
+    verticalArrangement = Arrangement.SpaceBetween,
+  ) {
+    Spacer(modifier = Modifier.height(20.dp))
+
+    Column(
+      horizontalAlignment = Alignment.CenterHorizontally,
+      verticalArrangement = Arrangement.spacedBy(16.dp),
+    ) {
+      Surface(
+        shape = CircleShape,
+        color = Color(0xFFFDE8E8),
+        modifier = Modifier.size(88.dp),
+      ) {
+        Box(contentAlignment = Alignment.Center) {
+          Icon(
+            imageVector = Icons.Filled.Warning,
+            contentDescription = "Not Found",
+            tint = Color(0xFFBA1A1A),
+            modifier = Modifier.size(44.dp),
+          )
+        }
+      }
+
+      Text(
+        text = "ACCOUNT NOT FOUND",
+        style = MaterialTheme.typography.titleLarge.copy(
+          fontWeight = FontWeight.Bold,
+          color = Color(0xFFBA1A1A),
+          letterSpacing = 1.sp,
+        ),
+        textAlign = TextAlign.Center,
+      )
+
+      Text(
+        text = "This phone number ($phoneNumber) is not registered.",
+        style = MaterialTheme.typography.bodyLarge.copy(
+          color = NaturalOnSurfaceVariant,
+          fontWeight = FontWeight.Medium,
+        ),
+        textAlign = TextAlign.Center,
+      )
+
+      Text(
+        text = "Create an account in less than a minute to start chatting with your mutual contacts.",
+        style = MaterialTheme.typography.bodySmall.copy(
+          color = NaturalOnSurfaceVariant,
+          textAlign = TextAlign.Center,
+        ),
+      )
+    }
+
+    Column(
+      modifier = Modifier.fillMaxWidth(),
+      verticalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+      Button(
+        onClick = onCreateAccount,
+        shape = RoundedCornerShape(16.dp),
+        colors = ButtonDefaults.buttonColors(containerColor = NaturalPrimary),
+        modifier = Modifier
+          .fillMaxWidth()
+          .height(54.dp)
+          .testTag("account_not_found_create_btn"),
+      ) {
+        Text(
+          text = "CREATE ACCOUNT",
+          fontWeight = FontWeight.Bold,
+          letterSpacing = 1.sp,
+          fontSize = 15.sp,
+        )
+      }
+
+      OutlinedButton(
+        onClick = onTryAnotherNumber,
+        shape = RoundedCornerShape(16.dp),
+        border = androidx.compose.foundation.BorderStroke(1.dp, NaturalCardBorder),
+        colors = ButtonDefaults.outlinedButtonColors(containerColor = Color.White),
+        modifier = Modifier
+          .fillMaxWidth()
+          .height(54.dp)
+          .testTag("account_not_found_retry_btn"),
+      ) {
+        Text(
+          text = "TRY ANOTHER NUMBER",
+          fontWeight = FontWeight.SemiBold,
+          color = NaturalPrimary,
+          fontSize = 14.sp,
+        )
+      }
     }
   }
 }

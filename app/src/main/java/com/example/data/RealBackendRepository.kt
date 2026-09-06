@@ -1,17 +1,26 @@
 package com.example.data
 
+import com.example.model.AccountState
 import com.example.model.AnimeAvatar
+import com.example.model.AuthSession
+import com.example.model.CallStatus
 import com.example.model.ChatMessage
+import com.example.model.CompleteRegistrationResult
 import com.example.model.FriendRequestState
+import com.example.model.GameRoom
+import com.example.model.GameType
 import com.example.model.LoungeNotification
 import com.example.model.MessageStatus
 import com.example.model.MessageType
+import com.example.model.OtpRequestResult
 import com.example.model.PrivacySettings
 import com.example.model.RelationshipLevel
 import com.example.model.ReportReason
 import com.example.model.Room
 import com.example.model.RoomRole
 import com.example.model.User
+import com.example.model.VerifyOtpResult
+import com.example.model.VoiceCallSession
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -35,81 +44,8 @@ sealed interface AddContactResult {
  */
 object RealBackendRepository {
 
-  // Catalog of anime avatars per PRD Section 18
-  val animeAvatars = listOf(
-    AnimeAvatar(
-      id = "avatar_boy_zen",
-      name = "Shinji Zen",
-      category = "Anime Boy",
-      emoji = "🥋",
-      avatarUrl = "https://images.unsplash.com/photo-1578632767115-351597cf2477?w=400&auto=format&fit=crop&q=80",
-      accentColorHex = 0xFF457B9D,
-    ),
-    AnimeAvatar(
-      id = "avatar_girl_sakura",
-      name = "Aoi Sakura",
-      category = "Anime Girl",
-      emoji = "🌸",
-      avatarUrl = "https://images.unsplash.com/photo-1618336753974-aae8e04506aa?w=400&auto=format&fit=crop&q=80",
-      accentColorHex = 0xFFE29578,
-    ),
-    AnimeAvatar(
-      id = "avatar_chibi_fox",
-      name = "Chibi Kitsune",
-      category = "Chibi",
-      emoji = "🦊",
-      avatarUrl = "https://images.unsplash.com/photo-1534447677768-be436bb09401?w=400&auto=format&fit=crop&q=80",
-      accentColorHex = 0xFFE07A5F,
-    ),
-    AnimeAvatar(
-      id = "avatar_cyber_neo",
-      name = "Neo Runner",
-      category = "Cyberpunk",
-      emoji = "⚡",
-      avatarUrl = "https://images.unsplash.com/photo-1607604276583-eef5d076aa5f?w=400&auto=format&fit=crop&q=80",
-      accentColorHex = 0xFF3D5A80,
-    ),
-    AnimeAvatar(
-      id = "avatar_fantasy_mage",
-      name = "Mystic Mage",
-      category = "Fantasy",
-      emoji = "🔮",
-      avatarUrl = "https://images.unsplash.com/photo-1550684848-fac1c5b4e853?w=400&auto=format&fit=crop&q=80",
-      accentColorHex = 0xFF6D597A,
-    ),
-    AnimeAvatar(
-      id = "avatar_star_princess",
-      name = "Star Princess",
-      category = "Royal",
-      emoji = "👑",
-      avatarUrl = "https://images.unsplash.com/photo-1563089145-599997674d42?w=400&auto=format&fit=crop&q=80",
-      accentColorHex = 0xFFD4A373,
-    ),
-    AnimeAvatar(
-      id = "avatar_cute_neko",
-      name = "Chibi Neko",
-      category = "Cute",
-      emoji = "🐱",
-      avatarUrl = "https://images.unsplash.com/photo-1517849845537-4d257902454a?w=400&auto=format&fit=crop&q=80",
-      accentColorHex = 0xFF81B29A,
-    ),
-    AnimeAvatar(
-      id = "avatar_ronin_blade",
-      name = "Ronin Blade",
-      category = "Warrior",
-      emoji = "⚔️",
-      avatarUrl = "https://images.unsplash.com/photo-1579783900882-c0d3dad7b119?w=400&auto=format&fit=crop&q=80",
-      accentColorHex = 0xFF5C612D,
-    ),
-    AnimeAvatar(
-      id = "avatar_school_ren",
-      name = "Senpai Ren",
-      category = "School",
-      emoji = "🎒",
-      avatarUrl = "https://images.unsplash.com/photo-1541701494587-cb58502866ab?w=400&auto=format&fit=crop&q=80",
-      accentColorHex = 0xFF457B9D,
-    ),
-  )
+  // Catalog of 100 anime avatars per Anime Profile Picture PRD
+  val animeAvatars: List<AnimeAvatar> = AnimeAvatarCatalog.avatars
 
   // Real countries for phone verification
   val countries = listOf(
@@ -257,6 +193,216 @@ object RealBackendRepository {
   // Helper to normalize phone numbers for lookup (e.g. "+92 300 1234567" -> "+923001234567")
   fun normalizePhone(phone: String): String {
     return phone.replace(" ", "").replace("-", "").replace("(", "").replace(")", "").trim()
+  }
+
+  fun getCountryFlagForPhone(phone: String): String {
+    val clean = normalizePhone(phone)
+    val match = countries.firstOrNull { clean.startsWith(normalizePhone(it.dialCode)) }
+    return match?.flag ?: "🌐"
+  }
+
+  data class PendingOtp(
+    val code: String,
+    val expiresAtMillis: Long,
+    val isLogin: Boolean,
+    val name: String = "",
+    val rawPhone: String = "",
+  )
+
+  private val _pendingOtps = mutableMapOf<String, PendingOtp>()
+  private val _verifiedPhoneNumbers = mutableMapOf<String, Long>() // cleanPhone -> expiryMillis
+  private val _activeSessions = mutableMapOf<String, AuthSession>() // sessionToken -> AuthSession
+
+  fun checkPhoneRegistered(rawPhone: String): Boolean {
+    val clean = normalizePhone(rawPhone)
+    return _registeredAccounts.value.values.any {
+      normalizePhone(it.phone) == clean && it.accountState == AccountState.ACTIVE
+    }
+  }
+
+  fun getUserByPhone(rawPhone: String): User? {
+    val clean = normalizePhone(rawPhone)
+    return _registeredAccounts.value.values.firstOrNull {
+      normalizePhone(it.phone) == clean && it.accountState == AccountState.ACTIVE
+    }
+  }
+
+  fun requestOtp(rawPhone: String, isLogin: Boolean, name: String = ""): OtpRequestResult {
+    val clean = normalizePhone(rawPhone)
+    if (clean.length < 8) {
+      return OtpRequestResult.Error("Please enter a valid phone number.")
+    }
+
+    if (isLogin) {
+      val existingUser = getUserByPhone(rawPhone)
+      if (existingUser == null) {
+        return OtpRequestResult.AccountNotFound("This phone number is not registered.")
+      }
+      if (existingUser.accountState != AccountState.ACTIVE) {
+        return OtpRequestResult.Error("Your account is not active. Please contact support.")
+      }
+    } else {
+      if (name.trim().length < 2) {
+        return OtpRequestResult.Error("Please enter your name (at least 2 characters).")
+      }
+      val existingUser = getUserByPhone(rawPhone)
+      if (existingUser != null) {
+        return OtpRequestResult.PhoneAlreadyRegistered("This phone number is already registered. Please log in.")
+      }
+    }
+
+    // Generate real 6-digit OTP
+    val code = (100000..999999).random().toString()
+    _pendingOtps[clean] = PendingOtp(
+      code = code,
+      expiresAtMillis = System.currentTimeMillis() + 5 * 60 * 1000L, // 5 min expiry
+      isLogin = isLogin,
+      name = name.trim(),
+      rawPhone = rawPhone.trim(),
+    )
+
+    return OtpRequestResult.Success(
+      generatedOtp = code,
+      message = "Verification code sent to $rawPhone",
+    )
+  }
+
+  fun verifyOtp(rawPhone: String, inputOtp: String): VerifyOtpResult {
+    val clean = normalizePhone(rawPhone)
+    val trimmedOtp = inputOtp.trim()
+
+    if (trimmedOtp.length != 6 || !trimmedOtp.all { it.isDigit() }) {
+      return VerifyOtpResult.InvalidOtp("Incorrect verification code. Please enter 6 digits.")
+    }
+
+    val pending = _pendingOtps[clean]
+    if (pending == null) {
+      val user = getUserByPhone(rawPhone)
+      if (user == null) {
+        return VerifyOtpResult.AccountNotFound("Account not found for this phone number.")
+      }
+      return VerifyOtpResult.InvalidOtp("Incorrect verification code. Please try again.")
+    }
+
+    if (pending.code != trimmedOtp) {
+      return VerifyOtpResult.InvalidOtp("Incorrect verification code. Please try again.")
+    }
+
+    if (System.currentTimeMillis() > pending.expiresAtMillis) {
+      _pendingOtps.remove(clean)
+      return VerifyOtpResult.InvalidOtp("Verification code has expired. Please request a new code.")
+    }
+
+    return if (pending.isLogin) {
+      val user = getUserByPhone(rawPhone)
+        ?: return VerifyOtpResult.AccountNotFound("Account not found.")
+      val sessionToken = "session_${System.currentTimeMillis()}_${Random.nextInt(100000, 999999)}"
+      val session = AuthSession(
+        token = sessionToken,
+        userId = user.id,
+        createdAtMillis = System.currentTimeMillis(),
+        expiresAtMillis = System.currentTimeMillis() + 30L * 24 * 60 * 60 * 1000L,
+      )
+      _activeSessions[sessionToken] = session
+      _pendingOtps.remove(clean)
+      VerifyOtpResult.LoginSuccess(user = user, session = session)
+    } else {
+      _verifiedPhoneNumbers[clean] = System.currentTimeMillis() + 15 * 60 * 1000L
+      _pendingOtps.remove(clean)
+      VerifyOtpResult.RegistrationVerified(phone = rawPhone)
+    }
+  }
+
+  fun completeRegistration(
+    name: String,
+    rawPhone: String,
+    username: String,
+    avatar: AnimeAvatar,
+    bio: String = "",
+  ): CompleteRegistrationResult {
+    val clean = normalizePhone(rawPhone)
+    val verifiedExpiry = _verifiedPhoneNumbers[clean]
+    if (verifiedExpiry == null || System.currentTimeMillis() > verifiedExpiry) {
+      return CompleteRegistrationResult.Error("Phone verification expired. Please verify your phone again.")
+    }
+
+    val trimmedName = name.trim()
+    if (trimmedName.length < 2 || trimmedName.length > 50) {
+      return CompleteRegistrationResult.Error("Please enter a valid name (2 to 50 characters).")
+    }
+
+    val formattedUsername = if (username.startsWith("@")) username.trim() else "@${username.trim()}"
+    if (formattedUsername.length < 3 || formattedUsername.length > 25) {
+      return CompleteRegistrationResult.Error("Username must be between 3 and 25 characters.")
+    }
+    val handle = formattedUsername.drop(1)
+    if (!handle.all { it.isLetterOrDigit() || it == '_' }) {
+      return CompleteRegistrationResult.Error("Username can only contain letters, numbers, and underscores.")
+    }
+
+    val isUsernameTaken = _registeredAccounts.value.values.any {
+      it.username.equals(formattedUsername, ignoreCase = true)
+    }
+    if (isUsernameTaken) {
+      return CompleteRegistrationResult.Error("Username $formattedUsername is already taken. Please choose another.")
+    }
+
+    val newUserId = "user_${System.currentTimeMillis()}"
+    val newUser = User(
+      id = newUserId,
+      name = trimmedName,
+      username = formattedUsername,
+      phone = rawPhone.trim(),
+      countryFlag = getCountryFlagForPhone(rawPhone),
+      avatarUrl = avatar.avatarUrl,
+      animeAvatarCategory = avatar.category,
+      status = "Available to chat",
+      isOnline = true,
+      lastSeen = "Active now",
+      bio = bio.trim().ifBlank { "Hey there! I am using this private chat." },
+      accountState = AccountState.ACTIVE,
+      isMutualContact = false,
+      isSavedContact = false,
+    )
+
+    _registeredAccounts.update { it + (newUserId to newUser) }
+    _savedPhoneContacts.update { it + (newUserId to emptySet()) }
+    _contactsPermissionGranted.update { it + (newUserId to true) }
+
+    val sessionToken = "session_${System.currentTimeMillis()}_${Random.nextInt(100000, 999999)}"
+    val session = AuthSession(
+      token = sessionToken,
+      userId = newUserId,
+      createdAtMillis = System.currentTimeMillis(),
+      expiresAtMillis = System.currentTimeMillis() + 30L * 24 * 60 * 60 * 1000L,
+    )
+    _activeSessions[sessionToken] = session
+    _verifiedPhoneNumbers.remove(clean)
+
+    return CompleteRegistrationResult.Success(user = newUser, session = session)
+  }
+
+  fun validateSession(token: String, userId: String): User? {
+    val session = _activeSessions[token] ?: return null
+    if (session.userId != userId || System.currentTimeMillis() > session.expiresAtMillis) {
+      _activeSessions.remove(token)
+      return null
+    }
+    return _registeredAccounts.value[userId]
+  }
+
+  fun terminateSession(token: String?, userId: String?) {
+    if (token != null) {
+      _activeSessions.remove(token)
+    }
+    if (userId != null) {
+      val iterator = _activeSessions.entries.iterator()
+      while (iterator.hasNext()) {
+        if (iterator.next().value.userId == userId) {
+          iterator.remove()
+        }
+      }
+    }
   }
 
   // Register or update user account
@@ -798,6 +944,189 @@ object RealBackendRepository {
     return newState
   }
 
+  // --- Real-time Voice Calling Engine (PRD Section 8) ---
+  private val _activeCalls = MutableStateFlow<Map<String, VoiceCallSession>>(emptyMap())
+  val activeCalls: StateFlow<Map<String, VoiceCallSession>> = _activeCalls.asStateFlow()
+
+  fun startVoiceCall(callerId: String, calleeId: String): Pair<VoiceCallSession?, String> {
+    val caller = _registeredAccounts.value[callerId] ?: return Pair(null, "Caller not found")
+    val callee = _registeredAccounts.value[calleeId] ?: return Pair(null, "User not found")
+
+    // Voice calls strictly permitted between mutual contacts!
+    if (!isChatAuthorized(callerId, calleeId)) {
+      return Pair(null, "Voice calls are only permitted between mutual contacts.")
+    }
+
+    val callId = "call_${System.currentTimeMillis()}_${Random.nextInt(1000, 9999)}"
+    val session = VoiceCallSession(
+      callId = callId,
+      remoteUser = callee,
+      isIncoming = false,
+      status = CallStatus.OUTGOING_RINGING,
+    )
+    _activeCalls.update { it + (callId to session) }
+    return Pair(session, "Calling ${callee.name}...")
+  }
+
+  fun acceptVoiceCall(callId: String): VoiceCallSession? {
+    var updated: VoiceCallSession? = null
+    _activeCalls.update { calls ->
+      val call = calls[callId] ?: return@update calls
+      updated = call.copy(status = CallStatus.CONNECTED)
+      calls + (callId to updated!!)
+    }
+    return updated
+  }
+
+  fun declineVoiceCall(callId: String): Boolean {
+    var found = false
+    _activeCalls.update { calls ->
+      val call = calls[callId] ?: return@update calls
+      found = true
+      calls + (callId to call.copy(status = CallStatus.DECLINED))
+    }
+    return found
+  }
+
+  fun endVoiceCall(callId: String): Boolean {
+    var found = false
+    _activeCalls.update { calls ->
+      if (callId in calls) {
+        found = true
+        calls - callId
+      } else calls
+    }
+    return found
+  }
+
+  fun toggleMuteCall(callId: String): Boolean {
+    var isMuted = false
+    _activeCalls.update { calls ->
+      val call = calls[callId] ?: return@update calls
+      isMuted = !call.isMuted
+      calls + (callId to call.copy(isMuted = isMuted))
+    }
+    return isMuted
+  }
+
+  fun toggleSpeakerCall(callId: String): Boolean {
+    var isSpeaker = false
+    _activeCalls.update { calls ->
+      val call = calls[callId] ?: return@update calls
+      isSpeaker = !call.isSpeakerOn
+      calls + (callId to call.copy(isSpeakerOn = isSpeaker))
+    }
+    return isSpeaker
+  }
+
+  fun tickCallDuration(callId: String) {
+    _activeCalls.update { calls ->
+      val call = calls[callId] ?: return@update calls
+      if (call.status == CallStatus.CONNECTED) {
+        calls + (callId to call.copy(durationSeconds = call.durationSeconds + 1))
+      } else calls
+    }
+  }
+
+  // --- Temporary 6-Digit Game Room & Lobby System (PRD Sections 9-13) ---
+  private val _gameRooms = MutableStateFlow<Map<String, GameRoom>>(emptyMap())
+  val gameRooms: StateFlow<Map<String, GameRoom>> = _gameRooms.asStateFlow()
+
+  fun createGameRoom(hostId: String, gameType: GameType, targetUser: User? = null): GameRoom {
+    val host = _registeredAccounts.value[hostId] ?: User(id = hostId, name = "Host", avatarUrl = "")
+    val roomCode = (100000 + Random.nextInt(900000)).toString() // Unpredictable 6-digit code
+    val roomId = "game_${System.currentTimeMillis()}_${Random.nextInt(1000, 9999)}"
+    val maxPlayers = if (gameType == GameType.LUDO_4P) 4 else 2
+
+    val room = GameRoom(
+      roomId = roomId,
+      roomCode = roomCode,
+      gameType = gameType,
+      hostUser = host,
+      players = listOf(host),
+      maxPlayers = maxPlayers,
+      isStarted = false,
+      expiresAtMillis = System.currentTimeMillis() + 15 * 60 * 1000L, // 15 mins temporary expiry
+    )
+
+    _gameRooms.update { it + (roomId to room) }
+
+    // If target friend is given, send game invitation message into mutual chat
+    if (targetUser != null && isChatAuthorized(hostId, targetUser.id)) {
+      sendMessage(
+        sender = host,
+        recipientId = targetUser.id,
+        text = "🎮 Play ${gameType.title} together! Room Code: $roomCode",
+        messageType = MessageType.GAME_INVITE,
+        gameType = gameType.title,
+      )
+    }
+
+    return room
+  }
+
+  fun joinGameRoom(userId: String, rawCode: String): Pair<GameRoom?, String> {
+    val user = _registeredAccounts.value[userId] ?: return Pair(null, "User not authenticated.")
+    val cleanCode = rawCode.trim().replace(" ", "").replace("-", "")
+
+    if (cleanCode.length != 6 || !cleanCode.all { it.isDigit() }) {
+      return Pair(null, "Please enter a valid 6-digit game room code.")
+    }
+
+    val room = _gameRooms.value.values.firstOrNull { it.roomCode == cleanCode }
+      ?: return Pair(null, "Game room not found. Code may be expired or incorrect.")
+
+    if (System.currentTimeMillis() > room.expiresAtMillis) {
+      return Pair(null, "This game room has expired.")
+    }
+
+    if (room.isStarted) {
+      return Pair(null, "This game has already started.")
+    }
+
+    // Must be mutual contact with host or self
+    if (room.hostUser.id != userId && !isChatAuthorized(userId, room.hostUser.id)) {
+      return Pair(null, "You can only join games hosted by mutual contacts.")
+    }
+
+    if (room.players.any { it.id == userId }) {
+      return Pair(room, "You are in the lobby.")
+    }
+
+    if (room.players.size >= room.maxPlayers) {
+      return Pair(null, "Game room is currently full.")
+    }
+
+    val updated = room.copy(players = room.players + user)
+    _gameRooms.update { it + (updated.roomId to updated) }
+    return Pair(updated, "Joined lobby with ${room.hostUser.name}!")
+  }
+
+  fun startGameRoom(roomId: String, hostId: String): Pair<GameRoom?, String> {
+    val room = _gameRooms.value[roomId] ?: return Pair(null, "Room not found.")
+    if (room.hostUser.id != hostId) {
+      return Pair(null, "Only the host can start the game.")
+    }
+    if (room.players.size < 2 && room.gameType != GameType.SNAKE) {
+      return Pair(null, "Waiting for your friend to join before starting.")
+    }
+    val updated = room.copy(isStarted = true)
+    _gameRooms.update { it + (roomId to updated) }
+    return Pair(updated, "Game started!")
+  }
+
+  fun leaveGameRoom(roomId: String, userId: String) {
+    _gameRooms.update { rooms ->
+      val room = rooms[roomId] ?: return@update rooms
+      val remaining = room.players.filter { it.id != userId }
+      if (remaining.isEmpty() || room.hostUser.id == userId) {
+        rooms - roomId
+      } else {
+        rooms + (roomId to room.copy(players = remaining))
+      }
+    }
+  }
+
   // --- Reports & Moderation ---
   fun submitReport(
     reporterUserId: String,
@@ -807,5 +1136,22 @@ object RealBackendRepository {
     details: String,
   ): String {
     return "Report submitted successfully (#${System.currentTimeMillis().toString().takeLast(6)}). Our trust & safety team is investigating."
+  }
+
+  // Resets state for tests and session cleanup
+  fun resetToDefaultState() {
+    _savedPhoneContacts.value = mapOf(
+      "user_ali" to setOf("+15552345678", "+923219876543"),
+      "user_sara" to setOf("+923001234567"),
+      "user_ahmed" to emptySet(),
+      "user_zain" to emptySet(),
+    )
+    _friendships.value = emptyMap()
+    _blockedUsers.value = emptyMap()
+    _activeCalls.value = emptyMap()
+    _gameRooms.value = emptyMap()
+    _pendingOtps.clear()
+    _verifiedPhoneNumbers.clear()
+    _activeSessions.clear()
   }
 }

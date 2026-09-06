@@ -40,13 +40,51 @@ enum class MessageStatus(val label: String, val symbol: String) {
 }
 
 data class AnimeAvatar(
-  val id: String,
-  val name: String,
-  val category: String, // "Anime Boy", "Anime Girl", "Chibi", "Cyberpunk", "Fantasy", "Royal", "Cute", "Warrior", "School"
+  val id: String, // avatar_id
+  val name: String, // character_name
+  val series: String = "Anime", // series_name
+  val category: String = series, // category
   val emoji: String,
-  val avatarUrl: String,
+  val avatarUrl: String, // image_url
   val accentColorHex: Long = 0xFF5C612D,
+  val thumbnailUrl: String = avatarUrl, // thumbnail_url
+  val isAvailable: Boolean = true, // is_available
+  val licenseStatus: String = "licensed", // license_status: "licensed" | "original"
+  val createdAt: Long = 1718000000000L, // created_at
 )
+
+enum class AccountState {
+  PENDING_VERIFICATION,
+  VERIFIED,
+  ACTIVE,
+}
+
+data class AuthSession(
+  val token: String,
+  val userId: String,
+  val createdAtMillis: Long = System.currentTimeMillis(),
+  val expiresAtMillis: Long = System.currentTimeMillis() + 30L * 24 * 60 * 60 * 1000L,
+)
+
+sealed interface OtpRequestResult {
+  data class Success(val generatedOtp: String, val message: String) : OtpRequestResult
+  data class AccountNotFound(val message: String) : OtpRequestResult
+  data class PhoneAlreadyRegistered(val message: String) : OtpRequestResult
+  data class Error(val message: String) : OtpRequestResult
+}
+
+sealed interface VerifyOtpResult {
+  data class LoginSuccess(val user: User, val session: AuthSession) : VerifyOtpResult
+  data class RegistrationVerified(val phone: String) : VerifyOtpResult
+  data class InvalidOtp(val message: String) : VerifyOtpResult
+  data class AccountNotFound(val message: String) : VerifyOtpResult
+  data class Error(val message: String) : VerifyOtpResult
+}
+
+sealed interface CompleteRegistrationResult {
+  data class Success(val user: User, val session: AuthSession) : CompleteRegistrationResult
+  data class Error(val message: String) : CompleteRegistrationResult
+}
 
 data class PrivacySettings(
   val contactDiscovery: String = "Mutual contacts", // "My saved contacts", "Mutual contacts", "Nobody"
@@ -88,6 +126,7 @@ data class User(
   val qrToken: String = "olive_user_${id}",
   val isBlocked: Boolean = false,
   val isMuted: Boolean = false,
+  val accountState: AccountState = AccountState.ACTIVE,
   val privacySettings: PrivacySettings = PrivacySettings(),
 )
 
@@ -170,3 +209,36 @@ enum class ReportReason(val title: String, val description: String) {
   IMPERSONATION("Fake / Impersonation Account", "Pretending to be another person or entity"),
   OTHER("Other Concern", "Any other community guidelines violation"),
 }
+
+enum class CallStatus {
+  IDLE,
+  OUTGOING_RINGING,
+  INCOMING_RINGING,
+  CONNECTED,
+  DECLINED,
+  NO_ANSWER,
+  ENDED,
+}
+
+data class VoiceCallSession(
+  val callId: String,
+  val remoteUser: User,
+  val isIncoming: Boolean,
+  val status: CallStatus,
+  val durationSeconds: Int = 0,
+  val isMuted: Boolean = false,
+  val isSpeakerOn: Boolean = false,
+)
+
+data class GameRoom(
+  val roomId: String,
+  val roomCode: String, // 6-digit code e.g. "648219"
+  val gameType: GameType,
+  val hostUser: User,
+  val players: List<User>,
+  val maxPlayers: Int = 2,
+  val isStarted: Boolean = false,
+  val isEnded: Boolean = false,
+  val createdAtMillis: Long = System.currentTimeMillis(),
+  val expiresAtMillis: Long = System.currentTimeMillis() + 15 * 60 * 1000L, // 15 mins temporary room
+)

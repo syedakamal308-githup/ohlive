@@ -1,6 +1,6 @@
 {
   "name": "OLIVE",
-  "description": "Modern chatting app with phone/Google/QR auth, 6-digit secret room codes, WhatsApp-style reactions, anime personas, and multiplayer games.",
+  "description": "Private contact chatting app with strict authentication gate, real phone verification OTP flow, anime avatars, mutual contact security, voice calls, and games.",
   "requestFramePermissions": [],
   "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
 }
