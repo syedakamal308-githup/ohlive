@@ -81,98 +81,16 @@ object RealBackendRepository {
     "Symbols" to listOf("⭐", "✨", "💫", "⚡", "💖", "💎", "🛡️", "👑", "🕊️", "🌙", "☀️", "🌿"),
   )
 
-  // Registered real accounts in the system (per PRD sections 1, 3, 4, 31)
-  // Ali (+92 300 1234567), Sara (+1 555 2345678), Ahmed (+92 321 9876543)
-  private val _registeredAccounts = MutableStateFlow<Map<String, User>>(
-    mapOf(
-      "user_ali" to User(
-        id = "user_ali",
-        name = "Ali",
-        username = "@ali_khan",
-        phone = "+92 300 1234567",
-        countryFlag = "🇵🇰",
-        avatarUrl = animeAvatars[7].avatarUrl, // Warrior
-        animeAvatarCategory = "Warrior",
-        status = "Online",
-        isOnline = true,
-        lastSeen = "Active now",
-        bio = "Software engineer & competitive 1v1 chess player ♟️",
-        location = "Lahore, Pakistan",
-        qrToken = "olive_user_user_ali",
-      ),
-      "user_sara" to User(
-        id = "user_sara",
-        name = "Sara",
-        username = "@sara_arch",
-        phone = "+1 555 2345678",
-        countryFlag = "🇺🇸",
-        avatarUrl = animeAvatars[1].avatarUrl, // Anime Girl
-        animeAvatarCategory = "Anime Girl",
-        status = "Active 12m ago",
-        isOnline = false,
-        lastSeen = "Active 12m ago",
-        bio = "Architecture designer, matcha tea lover, ludo enthusiast 🎲",
-        location = "San Francisco, USA",
-        qrToken = "olive_user_user_sara",
-      ),
-      "user_ahmed" to User(
-        id = "user_ahmed",
-        name = "Ahmed",
-        username = "@ahmed_tech",
-        phone = "+92 321 9876543",
-        countryFlag = "🇵🇰",
-        avatarUrl = animeAvatars[3].avatarUrl, // Cyberpunk
-        animeAvatarCategory = "Cyberpunk",
-        status = "Active 2h ago",
-        isOnline = false,
-        lastSeen = "Active 2h ago",
-        bio = "Building real-time decentralized rooms & gaming engines ⚡",
-        location = "Karachi, Pakistan",
-        qrToken = "olive_user_user_ahmed",
-      ),
-      "user_zain" to User(
-        id = "user_zain",
-        name = "Zain",
-        username = "@zain_dev",
-        phone = "+92 333 5551234",
-        countryFlag = "🇵🇰",
-        avatarUrl = animeAvatars[5].avatarUrl,
-        animeAvatarCategory = "Royal",
-        status = "Active 1d ago",
-        isOnline = false,
-        lastSeen = "Active yesterday",
-        bio = "Pixel artist and competitive board gamer 👑",
-        location = "Islamabad, Pakistan",
-        qrToken = "olive_user_user_zain",
-      ),
-    )
-  )
+  // Registered accounts loaded from Firebase/Firestore (No fake users, no fake contacts)
+  private val _registeredAccounts = MutableStateFlow<Map<String, User>>(emptyMap())
   val registeredAccounts: StateFlow<Map<String, User>> = _registeredAccounts.asStateFlow()
 
-  // PRD Section 3, 6, 7, 8: Saved phone contacts address book per user
-  // Map<UserId, Set<NormalizedPhoneNumber>>
-  // Ali has saved: Sara (+1 555 2345678) and Ahmed (+92 321 9876543)
-  // Sara has saved: Ali (+92 300 1234567) -> Ali & Sara have MUTUAL contacts!
-  // Ahmed has NOT saved Ali yet -> NO PRIVATE CHAT between Ali and Ahmed until Ahmed saves Ali!
-  private val _savedPhoneContacts = MutableStateFlow<Map<String, Set<String>>>(
-    mapOf(
-      "user_ali" to setOf("+15552345678", "+923219876543"),
-      "user_sara" to setOf("+923001234567"),
-      "user_ahmed" to emptySet(),
-      "user_zain" to emptySet(),
-    )
-  )
+  // Saved phone contacts address book per user: Map<UserId, Set<NormalizedPhoneNumber>>
+  private val _savedPhoneContacts = MutableStateFlow<Map<String, Set<String>>>(emptyMap())
   val savedPhoneContacts: StateFlow<Map<String, Set<String>>> = _savedPhoneContacts.asStateFlow()
 
-  // PRD Section 9: Contacts Permission tracking per user
-  private val _contactsPermissionGranted = MutableStateFlow<Map<String, Boolean>>(
-    mapOf(
-      "user_ali" to true,
-      "user_sara" to true,
-      "user_ahmed" to true,
-      "user_zain" to true,
-    )
-  )
+  // Contacts Permission tracking per user
+  private val _contactsPermissionGranted = MutableStateFlow<Map<String, Boolean>>(emptyMap())
   val contactsPermissionGranted: StateFlow<Map<String, Boolean>> = _contactsPermissionGranted.asStateFlow()
 
   // Real friendships: Pair(userIdA, userIdB) -> RelationshipLevel
@@ -201,131 +119,112 @@ object RealBackendRepository {
     return match?.flag ?: "🌐"
   }
 
-  data class PendingOtp(
-    val code: String,
-    val expiresAtMillis: Long,
-    val isLogin: Boolean,
-    val name: String = "",
-    val rawPhone: String = "",
-  )
+  private val _activeSessions = mutableMapOf<String, AuthSession>()
 
-  private val _pendingOtps = mutableMapOf<String, PendingOtp>()
-  private val _verifiedPhoneNumbers = mutableMapOf<String, Long>() // cleanPhone -> expiryMillis
-  private val _activeSessions = mutableMapOf<String, AuthSession>() // sessionToken -> AuthSession
-
-  fun checkPhoneRegistered(rawPhone: String): Boolean {
+  suspend fun checkPhoneRegistered(rawPhone: String): Boolean {
     val clean = normalizePhone(rawPhone)
-    return _registeredAccounts.value.values.any {
-      normalizePhone(it.phone) == clean && it.accountState == AccountState.ACTIVE
-    }
+    return FirebaseBackendService.isPhoneRegistered(clean)
   }
 
-  fun getUserByPhone(rawPhone: String): User? {
+  suspend fun getUserByPhone(rawPhone: String): User? {
     val clean = normalizePhone(rawPhone)
-    return _registeredAccounts.value.values.firstOrNull {
+    val local = _registeredAccounts.value.values.firstOrNull {
       normalizePhone(it.phone) == clean && it.accountState == AccountState.ACTIVE
     }
+    if (local != null) return local
+    return null
   }
 
-  fun requestOtp(rawPhone: String, isLogin: Boolean, name: String = ""): OtpRequestResult {
-    val clean = normalizePhone(rawPhone)
-    if (clean.length < 8) {
-      return OtpRequestResult.Error("Please enter a valid phone number.")
-    }
-
-    if (isLogin) {
-      val existingUser = getUserByPhone(rawPhone)
-      if (existingUser == null) {
-        return OtpRequestResult.AccountNotFound("This phone number is not registered.")
-      }
-      if (existingUser.accountState != AccountState.ACTIVE) {
-        return OtpRequestResult.Error("Your account is not active. Please contact support.")
-      }
-    } else {
-      if (name.trim().length < 2) {
-        return OtpRequestResult.Error("Please enter your name (at least 2 characters).")
-      }
-      val existingUser = getUserByPhone(rawPhone)
-      if (existingUser != null) {
-        return OtpRequestResult.PhoneAlreadyRegistered("This phone number is already registered. Please log in.")
-      }
-    }
-
-    // Generate real 6-digit OTP
-    val code = (100000..999999).random().toString()
-    _pendingOtps[clean] = PendingOtp(
-      code = code,
-      expiresAtMillis = System.currentTimeMillis() + 5 * 60 * 1000L, // 5 min expiry
-      isLogin = isLogin,
-      name = name.trim(),
-      rawPhone = rawPhone.trim(),
-    )
-
-    return OtpRequestResult.Success(
-      generatedOtp = code,
-      message = "Verification code sent to $rawPhone",
+  /**
+   * Dispatches real cellular SMS OTP via Firebase PhoneAuthProvider.
+   * Never generates local or fake OTPs.
+   */
+  fun requestOtpWithFirebase(
+    activity: android.app.Activity,
+    formattedE164Phone: String,
+    resendToken: com.google.firebase.auth.PhoneAuthProvider.ForceResendingToken? = null,
+    callbacks: FirebaseBackendService.PhoneOtpCallbacks,
+  ) {
+    FirebaseBackendService.sendPhoneOtp(
+      activity = activity,
+      e164PhoneNumber = formattedE164Phone,
+      resendToken = resendToken,
+      callbacks = callbacks,
     )
   }
 
-  fun verifyOtp(rawPhone: String, inputOtp: String): VerifyOtpResult {
-    val clean = normalizePhone(rawPhone)
-    val trimmedOtp = inputOtp.trim()
-
-    if (trimmedOtp.length != 6 || !trimmedOtp.all { it.isDigit() }) {
-      return VerifyOtpResult.InvalidOtp("Incorrect verification code. Please enter 6 digits.")
-    }
-
-    val pending = _pendingOtps[clean]
-    if (pending == null) {
-      val user = getUserByPhone(rawPhone)
-      if (user == null) {
-        return VerifyOtpResult.AccountNotFound("Account not found for this phone number.")
+  /**
+   * Verifies SMS OTP code against Firebase Authentication and loads profile from Firestore.
+   */
+  suspend fun verifyOtpWithFirebase(
+    verificationId: String,
+    smsCode: String,
+    rawPhone: String,
+  ): VerifyOtpResult {
+    val signInResult = FirebaseBackendService.verifyOtpAndSignIn(verificationId, smsCode)
+    return signInResult.fold(
+      onSuccess = { firebaseUser ->
+        val uid = firebaseUser.uid
+        val existingProfile = FirebaseBackendService.getUserProfile(uid)
+        if (existingProfile != null && existingProfile.accountState == AccountState.ACTIVE) {
+          _registeredAccounts.update { it + (existingProfile.id to existingProfile) }
+          val sessionToken = "fb_session_${uid}_${System.currentTimeMillis()}"
+          val session = AuthSession(
+            token = sessionToken,
+            userId = existingProfile.id,
+          )
+          _activeSessions[sessionToken] = session
+          VerifyOtpResult.LoginSuccess(user = existingProfile, session = session)
+        } else {
+          VerifyOtpResult.RegistrationVerified(phone = rawPhone, uid = uid)
+        }
+      },
+      onFailure = { error ->
+        val friendlyMsg = error.localizedMessage ?: "Verification failed. Please check the code and try again."
+        VerifyOtpResult.InvalidOtp(friendlyMsg)
       }
-      return VerifyOtpResult.InvalidOtp("Incorrect verification code. Please try again.")
-    }
-
-    if (pending.code != trimmedOtp) {
-      return VerifyOtpResult.InvalidOtp("Incorrect verification code. Please try again.")
-    }
-
-    if (System.currentTimeMillis() > pending.expiresAtMillis) {
-      _pendingOtps.remove(clean)
-      return VerifyOtpResult.InvalidOtp("Verification code has expired. Please request a new code.")
-    }
-
-    return if (pending.isLogin) {
-      val user = getUserByPhone(rawPhone)
-        ?: return VerifyOtpResult.AccountNotFound("Account not found.")
-      val sessionToken = "session_${System.currentTimeMillis()}_${Random.nextInt(100000, 999999)}"
-      val session = AuthSession(
-        token = sessionToken,
-        userId = user.id,
-        createdAtMillis = System.currentTimeMillis(),
-        expiresAtMillis = System.currentTimeMillis() + 30L * 24 * 60 * 60 * 1000L,
-      )
-      _activeSessions[sessionToken] = session
-      _pendingOtps.remove(clean)
-      VerifyOtpResult.LoginSuccess(user = user, session = session)
-    } else {
-      _verifiedPhoneNumbers[clean] = System.currentTimeMillis() + 15 * 60 * 1000L
-      _pendingOtps.remove(clean)
-      VerifyOtpResult.RegistrationVerified(phone = rawPhone)
-    }
+    )
   }
 
-  fun completeRegistration(
+  /**
+   * Handles Google Play Services instant auto-verification.
+   */
+  suspend fun verifyCredentialWithFirebase(
+    credential: com.google.firebase.auth.PhoneAuthCredential,
+    rawPhone: String,
+  ): VerifyOtpResult {
+    val signInResult = FirebaseBackendService.signInWithCredential(credential)
+    return signInResult.fold(
+      onSuccess = { firebaseUser ->
+        val uid = firebaseUser.uid
+        val existingProfile = FirebaseBackendService.getUserProfile(uid)
+        if (existingProfile != null && existingProfile.accountState == AccountState.ACTIVE) {
+          _registeredAccounts.update { it + (existingProfile.id to existingProfile) }
+          val sessionToken = "fb_session_${uid}_${System.currentTimeMillis()}"
+          val session = AuthSession(
+            token = sessionToken,
+            userId = existingProfile.id,
+          )
+          _activeSessions[sessionToken] = session
+          VerifyOtpResult.LoginSuccess(user = existingProfile, session = session)
+        } else {
+          VerifyOtpResult.RegistrationVerified(phone = rawPhone, uid = uid)
+        }
+      },
+      onFailure = { error ->
+        VerifyOtpResult.InvalidOtp(error.localizedMessage ?: "Verification failed.")
+      }
+    )
+  }
+
+  suspend fun completeRegistration(
+    uid: String,
     name: String,
     rawPhone: String,
     username: String,
     avatar: AnimeAvatar,
     bio: String = "",
   ): CompleteRegistrationResult {
-    val clean = normalizePhone(rawPhone)
-    val verifiedExpiry = _verifiedPhoneNumbers[clean]
-    if (verifiedExpiry == null || System.currentTimeMillis() > verifiedExpiry) {
-      return CompleteRegistrationResult.Error("Phone verification expired. Please verify your phone again.")
-    }
-
     val trimmedName = name.trim()
     if (trimmedName.length < 2 || trimmedName.length > 50) {
       return CompleteRegistrationResult.Error("Please enter a valid name (2 to 50 characters).")
@@ -340,16 +239,17 @@ object RealBackendRepository {
       return CompleteRegistrationResult.Error("Username can only contain letters, numbers, and underscores.")
     }
 
-    val isUsernameTaken = _registeredAccounts.value.values.any {
-      it.username.equals(formattedUsername, ignoreCase = true)
+    val isTaken = if (FirebaseBackendService.getFirestore() != null) {
+      FirebaseBackendService.isUsernameTaken(formattedUsername, uid)
+    } else {
+      _registeredAccounts.value.values.any { it.username.equals(formattedUsername, ignoreCase = true) && it.id != uid }
     }
-    if (isUsernameTaken) {
+    if (isTaken) {
       return CompleteRegistrationResult.Error("Username $formattedUsername is already taken. Please choose another.")
     }
 
-    val newUserId = "user_${System.currentTimeMillis()}"
     val newUser = User(
-      id = newUserId,
+      id = uid,
       name = trimmedName,
       username = formattedUsername,
       phone = rawPhone.trim(),
@@ -359,36 +259,52 @@ object RealBackendRepository {
       status = "Available to chat",
       isOnline = true,
       lastSeen = "Active now",
-      bio = bio.trim().ifBlank { "Hey there! I am using this private chat." },
+      bio = bio.trim().ifBlank { "Hey there! I am using Olive." },
       accountState = AccountState.ACTIVE,
       isMutualContact = false,
       isSavedContact = false,
     )
 
-    _registeredAccounts.update { it + (newUserId to newUser) }
-    _savedPhoneContacts.update { it + (newUserId to emptySet()) }
-    _contactsPermissionGranted.update { it + (newUserId to true) }
+    // Save profile into real Firestore collection /users/{uid} when Firestore is active
+    if (FirebaseBackendService.getFirestore() != null) {
+      val saveResult = FirebaseBackendService.saveUserProfile(newUser)
+      if (saveResult.isFailure) {
+        return CompleteRegistrationResult.Error(
+          saveResult.exceptionOrNull()?.localizedMessage
+            ?: "Failed to save profile to Firestore. Please check your connection."
+        )
+      }
+    }
 
-    val sessionToken = "session_${System.currentTimeMillis()}_${Random.nextInt(100000, 999999)}"
+    _registeredAccounts.update { it + (uid to newUser) }
+    _savedPhoneContacts.update { it + (uid to emptySet()) }
+    _contactsPermissionGranted.update { it + (uid to true) }
+
+    val sessionToken = "fb_session_${uid}_${System.currentTimeMillis()}"
     val session = AuthSession(
       token = sessionToken,
-      userId = newUserId,
+      userId = uid,
       createdAtMillis = System.currentTimeMillis(),
       expiresAtMillis = System.currentTimeMillis() + 30L * 24 * 60 * 60 * 1000L,
     )
     _activeSessions[sessionToken] = session
-    _verifiedPhoneNumbers.remove(clean)
 
     return CompleteRegistrationResult.Success(user = newUser, session = session)
   }
 
-  fun validateSession(token: String, userId: String): User? {
-    val session = _activeSessions[token] ?: return null
-    if (session.userId != userId || System.currentTimeMillis() > session.expiresAtMillis) {
-      _activeSessions.remove(token)
-      return null
+  suspend fun validateSession(token: String, userId: String): User? {
+    val session = _activeSessions[token]
+    if (session != null && session.userId == userId && System.currentTimeMillis() <= session.expiresAtMillis) {
+      val localUser = _registeredAccounts.value[userId]
+      if (localUser != null) return localUser
     }
-    return _registeredAccounts.value[userId]
+    // Fetch directly from Firestore
+    val firestoreUser = FirebaseBackendService.getUserProfile(userId)
+    if (firestoreUser != null) {
+      _registeredAccounts.update { it + (userId to firestoreUser) }
+      return firestoreUser
+    }
+    return null
   }
 
   fun terminateSession(token: String?, userId: String?) {
@@ -403,6 +319,7 @@ object RealBackendRepository {
         }
       }
     }
+    FirebaseBackendService.signOut()
   }
 
   // Register or update user account
@@ -1140,18 +1057,11 @@ object RealBackendRepository {
 
   // Resets state for tests and session cleanup
   fun resetToDefaultState() {
-    _savedPhoneContacts.value = mapOf(
-      "user_ali" to setOf("+15552345678", "+923219876543"),
-      "user_sara" to setOf("+923001234567"),
-      "user_ahmed" to emptySet(),
-      "user_zain" to emptySet(),
-    )
+    _savedPhoneContacts.value = emptyMap()
     _friendships.value = emptyMap()
     _blockedUsers.value = emptyMap()
     _activeCalls.value = emptyMap()
     _gameRooms.value = emptyMap()
-    _pendingOtps.clear()
-    _verifiedPhoneNumbers.clear()
     _activeSessions.clear()
   }
 }

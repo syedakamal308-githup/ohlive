@@ -1,5 +1,8 @@
 package com.example.ui.screens
 
+import android.Manifest
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -17,32 +20,36 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Call
 import androidx.compose.material.icons.filled.ChatBubble
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.HourglassTop
+import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.PersonAdd
 import androidx.compose.material.icons.filled.QrCode
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.Security
+import androidx.compose.material.icons.filled.Send
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.SportsEsports
-import androidx.compose.material.icons.filled.Star
+import androidx.compose.material.icons.filled.Verified
+import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
-import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -50,12 +57,12 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
-import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Tab
 import androidx.compose.material3.TabRow
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -77,7 +84,9 @@ import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
 import coil.request.ImageRequest
 import com.example.data.RealBackendRepository
-import com.example.model.FriendRequestState
+import com.example.model.ContactRelationshipStatus
+import com.example.model.DeviceContact
+import com.example.model.OliveMatchedContact
 import com.example.model.RelationshipLevel
 import com.example.model.User
 import com.example.ui.theme.NaturalCardBorder
@@ -87,21 +96,32 @@ import com.example.ui.theme.NaturalOnSurfaceVariant
 import com.example.ui.theme.NaturalPrimary
 import com.example.ui.theme.NaturalPrimaryContainer
 import com.example.ui.theme.NaturalSecondaryContainer
-import com.example.ui.theme.NaturalSurface
 
-import androidx.compose.material.icons.filled.Contacts
-import androidx.compose.material.icons.filled.Lock
-import androidx.compose.material.icons.filled.Security
-import androidx.compose.material.icons.filled.Shield
-import com.example.data.AddContactResult
-
+/**
+ * Production Contacts & Friend Discovery Screen (Olive Phase 2)
+ * Features:
+ * - Real Android Contacts Provider reading with runtime READ_CONTACTS permission.
+ * - E.164 phone number normalization using libphonenumber.
+ * - Real-time Firestore matching (NEVER downloads complete user database).
+ * - Distinct ON OLIVE and INVITE TO OLIVE sections.
+ * - Real friend requests (Add Friend, Request Sent, Accept, Decline, Remove, Block) stored in Firestore.
+ * - Native OS SMS/Share sheet integration for inviting contacts.
+ * - Real error states when backend is unreachable (no fake contacts).
+ */
 @Composable
 fun FriendsScreen(
   friends: List<User>,
   pendingContacts: List<User> = emptyList(),
   pendingRequests: List<User> = emptyList(),
-  isContactsPermissionGranted: Boolean = true,
+  onOliveContacts: List<OliveMatchedContact> = emptyList(),
+  inviteContacts: List<DeviceContact> = emptyList(),
+  isDiscoveringContacts: Boolean = false,
+  contactsDiscoveryError: String? = null,
+  isContactsPermissionGranted: Boolean = false,
   onToggleContactsPermission: (Boolean) -> Unit = {},
+  onDiscoverContacts: () -> Unit = {},
+  onSendFriendRequest: (User) -> Unit = {},
+  onInviteContact: (DeviceContact) -> Unit = {},
   onChatWithFriend: (User) -> Unit,
   onChallengeFriend: (User) -> Unit,
   onVoiceCallFriend: (User) -> Unit = {},
@@ -110,38 +130,61 @@ fun FriendsScreen(
   onRefreshContactsClick: () -> Unit = {},
   onAcceptRequest: (User) -> Unit = {},
   onRejectRequest: (User) -> Unit = {},
-  onUpdateRelationshipLevel: (User, RelationshipLevel) -> Unit,
-  onBlockUser: (User) -> Unit,
-  onOpenMyQr: () -> Unit,
-  onOpenScanner: () -> Unit,
-  onAddFriendSubmit: (String) -> Unit,
+  onRemoveFriend: (User) -> Unit = {},
+  onUpdateRelationshipLevel: (User, RelationshipLevel) -> Unit = { _, _ -> },
+  onBlockUser: (User) -> Unit = {},
+  onOpenMyQr: () -> Unit = {},
+  onOpenScanner: () -> Unit = {},
+  onAddFriendSubmit: (String) -> Unit = {},
   modifier: Modifier = Modifier,
 ) {
   var selectedTab by remember { mutableIntStateOf(0) }
   var searchQuery by remember { mutableStateOf("") }
   var showAddFriendDialog by remember { mutableStateOf(false) }
 
-  val tabs = listOf(
-    "Mutual (${friends.size})",
-    "Awaiting Mutual (${pendingContacts.size})",
-    "⭐ Besties",
-    "💚 Close",
-  )
-
-  val filteredFriends = friends.filter { friend ->
-    val matchesSearch = friend.name.contains(searchQuery, ignoreCase = true) ||
-      friend.username.contains(searchQuery, ignoreCase = true)
-    when (selectedTab) {
-      0 -> matchesSearch
-      2 -> matchesSearch && friend.relationshipLevel == RelationshipLevel.BESTIE
-      3 -> matchesSearch && friend.relationshipLevel == RelationshipLevel.CLOSE_FRIEND
-      else -> true
+  // Native Android runtime permission launcher
+  val permissionLauncher = rememberLauncherForActivityResult(
+    contract = ActivityResultContracts.RequestPermission()
+  ) { isGranted ->
+    onToggleContactsPermission(isGranted)
+    if (isGranted) {
+      onDiscoverContacts()
     }
   }
 
-  val filteredPendingContacts = pendingContacts.filter { contact ->
-    contact.name.contains(searchQuery, ignoreCase = true) ||
-      contact.username.contains(searchQuery, ignoreCase = true)
+  // Auto-discover contacts on launch if permission is granted
+  LaunchedEffect(isContactsPermissionGranted) {
+    if (isContactsPermissionGranted) {
+      onDiscoverContacts()
+    }
+  }
+
+  val tabs = listOf(
+    "All (${onOliveContacts.size + inviteContacts.size})",
+    "On Olive (${onOliveContacts.size})",
+    "Invite (${inviteContacts.size})",
+    "Friends (${friends.size})",
+  )
+
+  // Filtered lists based on search query
+  val filteredOnOlive = onOliveContacts.filter { matched ->
+    searchQuery.isBlank() ||
+      matched.oliveUser.name.contains(searchQuery, ignoreCase = true) ||
+      matched.oliveUser.username.contains(searchQuery, ignoreCase = true) ||
+      matched.contact.displayName.contains(searchQuery, ignoreCase = true) ||
+      matched.contact.normalizedPhoneNumber.contains(searchQuery)
+  }
+
+  val filteredInvite = inviteContacts.filter { contact ->
+    searchQuery.isBlank() ||
+      contact.displayName.contains(searchQuery, ignoreCase = true) ||
+      contact.normalizedPhoneNumber.contains(searchQuery)
+  }
+
+  val filteredFriends = friends.filter { friend ->
+    searchQuery.isBlank() ||
+      friend.name.contains(searchQuery, ignoreCase = true) ||
+      friend.username.contains(searchQuery, ignoreCase = true)
   }
 
   Box(modifier = modifier.fillMaxSize()) {
@@ -152,7 +195,7 @@ fun FriendsScreen(
       contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 16.dp, bottom = 96.dp),
       verticalArrangement = Arrangement.spacedBy(16.dp),
     ) {
-      // Header & Quick Action tools (Invite, Refresh, QR)
+      // Header: Contacts & Action Icons
       item {
         Row(
           modifier = Modifier.fillMaxWidth(),
@@ -169,7 +212,7 @@ fun FriendsScreen(
               modifier = Modifier.testTag("friends_title"),
             )
             Text(
-              text = "Secure private chat with verified mutual contacts only 🔒",
+              text = "Real phone contacts & friend discovery 🌿",
               style = MaterialTheme.typography.bodyMedium.copy(color = NaturalOnSurfaceVariant),
             )
           }
@@ -178,7 +221,9 @@ fun FriendsScreen(
             IconButton(
               onClick = onRefreshContactsClick,
               modifier = Modifier
-                .background(NaturalSecondaryContainer, CircleShape)
+                .size(40.dp)
+                .background(Color.White, CircleShape)
+                .border(1.dp, NaturalCardBorder, CircleShape)
                 .testTag("friends_refresh_button"),
             ) {
               Icon(Icons.Filled.Refresh, contentDescription = "Refresh Contacts", tint = NaturalPrimary)
@@ -187,7 +232,9 @@ fun FriendsScreen(
             IconButton(
               onClick = onInviteFriendsClick,
               modifier = Modifier
-                .background(NaturalSecondaryContainer, CircleShape)
+                .size(40.dp)
+                .background(Color.White, CircleShape)
+                .border(1.dp, NaturalCardBorder, CircleShape)
                 .testTag("friends_invite_button"),
             ) {
               Icon(Icons.Filled.Share, contentDescription = "Invite Friends", tint = NaturalPrimary)
@@ -196,7 +243,9 @@ fun FriendsScreen(
             IconButton(
               onClick = onOpenMyQr,
               modifier = Modifier
-                .background(NaturalPrimaryContainer, CircleShape)
+                .size(40.dp)
+                .background(Color.White, CircleShape)
+                .border(1.dp, NaturalCardBorder, CircleShape)
                 .testTag("friends_my_qr_button"),
             ) {
               Icon(Icons.Filled.QrCode, contentDescription = "My QR Code", tint = NaturalPrimary)
@@ -205,7 +254,7 @@ fun FriendsScreen(
         }
       }
 
-      // PRD Section 9: Contact Permission Flow
+      // Runtime Contacts Permission Card
       if (!isContactsPermissionGranted) {
         item {
           Card(
@@ -233,7 +282,7 @@ fun FriendsScreen(
                 )
               }
               Text(
-                "Your contacts help us find people you already know who use this app. We don't display their phone numbers publicly.",
+                "Olive reads your phone contacts to discover friends who have registered an Olive account. Unregistered contacts can be invited directly via SMS. No contact database is downloaded to other devices.",
                 style = MaterialTheme.typography.bodyMedium.copy(color = NaturalOnSurfaceVariant),
               )
               Row(
@@ -241,7 +290,7 @@ fun FriendsScreen(
                 horizontalArrangement = Arrangement.spacedBy(10.dp),
               ) {
                 Button(
-                  onClick = { onToggleContactsPermission(true) },
+                  onClick = { permissionLauncher.launch(Manifest.permission.READ_CONTACTS) },
                   shape = RoundedCornerShape(12.dp),
                   colors = ButtonDefaults.buttonColors(containerColor = NaturalPrimary),
                   modifier = Modifier
@@ -289,19 +338,103 @@ fun FriendsScreen(
                   modifier = Modifier.size(16.dp),
                 )
                 Text(
-                  "Private Matching Active • Zero Number Leaks",
+                  "Real Contact Discovery Active • Secure Batch Matching",
                   fontSize = 12.sp,
                   fontWeight = FontWeight.SemiBold,
                   color = Color(0xFF2E7D32),
                 )
               }
               Text(
-                "Change",
+                "Rescan",
                 fontSize = 12.sp,
                 color = Color(0xFF1B5E20),
                 fontWeight = FontWeight.Bold,
-                modifier = Modifier.clickable { onToggleContactsPermission(false) },
+                modifier = Modifier.clickable { onDiscoverContacts() },
               )
+            }
+          }
+        }
+      }
+
+      // Real-time Discovery Progress Indicator
+      if (isDiscoveringContacts) {
+        item {
+          Card(
+            shape = RoundedCornerShape(16.dp),
+            colors = CardDefaults.cardColors(containerColor = Color.White),
+            border = androidx.compose.foundation.BorderStroke(1.dp, NaturalCardBorder),
+            modifier = Modifier.fillMaxWidth(),
+          ) {
+            Row(
+              modifier = Modifier.padding(16.dp),
+              verticalAlignment = Alignment.CenterVertically,
+              horizontalArrangement = Arrangement.spacedBy(14.dp),
+            ) {
+              CircularProgressIndicator(
+                modifier = Modifier.size(24.dp),
+                color = NaturalPrimary,
+                strokeWidth = 2.5.dp,
+              )
+              Column {
+                Text(
+                  "Discovering Contacts on Olive...",
+                  fontWeight = FontWeight.Bold,
+                  fontSize = 13.sp,
+                  color = NaturalPrimary,
+                )
+                Text(
+                  "Matching phone numbers securely with registered accounts",
+                  fontSize = 11.sp,
+                  color = NaturalOnSurfaceVariant,
+                )
+              }
+            }
+          }
+        }
+      }
+
+      // Real Backend Error State (No fake contacts!)
+      if (contactsDiscoveryError != null && !isDiscoveringContacts) {
+        item {
+          Card(
+            shape = RoundedCornerShape(16.dp),
+            colors = CardDefaults.cardColors(containerColor = Color(0xFFFFF0F0)),
+            border = androidx.compose.foundation.BorderStroke(1.dp, Color(0xFFFFCDD2)),
+            modifier = Modifier.fillMaxWidth().testTag("contacts_discovery_error_card"),
+          ) {
+            Row(
+              modifier = Modifier.padding(16.dp),
+              verticalAlignment = Alignment.CenterVertically,
+              horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+              Row(
+                modifier = Modifier.weight(1f),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+              ) {
+                Icon(Icons.Filled.Warning, contentDescription = null, tint = Color(0xFFD32F2F))
+                Column {
+                  Text(
+                    "Backend Connection Error",
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 13.sp,
+                    color = Color(0xFFB71C1C),
+                  )
+                  Text(
+                    contactsDiscoveryError,
+                    fontSize = 11.sp,
+                    color = Color(0xFFC62828),
+                  )
+                }
+              }
+              Button(
+                onClick = onRefreshContactsClick,
+                shape = RoundedCornerShape(10.dp),
+                colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFD32F2F)),
+                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+              ) {
+                Text("Retry", fontSize = 11.sp, fontWeight = FontWeight.Bold)
+              }
             }
           }
         }
@@ -312,8 +445,15 @@ fun FriendsScreen(
         OutlinedTextField(
           value = searchQuery,
           onValueChange = { searchQuery = it },
-          placeholder = { Text("Search verified contacts by name...") },
+          placeholder = { Text("Search by name, username, or phone...") },
           leadingIcon = { Icon(Icons.Filled.Search, contentDescription = null, tint = NaturalPrimary) },
+          trailingIcon = {
+            if (searchQuery.isNotBlank()) {
+              IconButton(onClick = { searchQuery = "" }) {
+                Icon(Icons.Filled.Close, contentDescription = "Clear", tint = NaturalOnSurfaceVariant)
+              }
+            }
+          },
           shape = RoundedCornerShape(16.dp),
           singleLine = true,
           colors = OutlinedTextFieldDefaults.colors(
@@ -359,46 +499,183 @@ fun FriendsScreen(
         }
       }
 
-      // Tab 1: Awaiting Mutual Contacts
-      if (selectedTab == 1) {
-        if (filteredPendingContacts.isEmpty()) {
+      // =====================================================================
+      // SECTION 1: ON OLIVE (Contacts registered with verified Olive accounts)
+      // =====================================================================
+      if (selectedTab == 0 || selectedTab == 1) {
+        item {
+          Row(
+            modifier = Modifier
+              .fillMaxWidth()
+              .padding(top = 4.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+          ) {
+            Row(
+              verticalAlignment = Alignment.CenterVertically,
+              horizontalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+              Text(
+                text = "ON OLIVE (${filteredOnOlive.size})",
+                fontWeight = FontWeight.Bold,
+                fontSize = 14.sp,
+                color = NaturalPrimary,
+              )
+              Surface(
+                shape = RoundedCornerShape(percent = 50),
+                color = Color(0xFFE8F5E9),
+              ) {
+                Text(
+                  "Verified",
+                  fontSize = 10.sp,
+                  fontWeight = FontWeight.Bold,
+                  color = Color(0xFF2E7D32),
+                  modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+                )
+              }
+            }
+            Text(
+              "Registered Users",
+              fontSize = 11.sp,
+              color = NaturalOnSurfaceVariant,
+            )
+          }
+        }
+
+        if (filteredOnOlive.isEmpty()) {
           item {
-            Box(
-              modifier = Modifier
-                .fillMaxWidth()
-                .padding(top = 40.dp),
-              contentAlignment = Alignment.Center,
+            Card(
+              shape = RoundedCornerShape(16.dp),
+              colors = CardDefaults.cardColors(containerColor = Color.White),
+              border = androidx.compose.foundation.BorderStroke(1.dp, NaturalCardBorder),
+              modifier = Modifier.fillMaxWidth(),
             ) {
               Column(
+                modifier = Modifier
+                  .fillMaxWidth()
+                  .padding(20.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.spacedBy(8.dp),
               ) {
-                Text("🔒", fontSize = 32.sp)
+                Text("🌿", fontSize = 28.sp)
                 Text(
-                  text = "No pending mutual contacts",
-                  style = MaterialTheme.typography.titleMedium.copy(
-                    fontWeight = FontWeight.Bold,
-                    color = NaturalPrimary,
-                  ),
+                  if (!isContactsPermissionGranted) "Grant contacts permission to see who is on Olive"
+                  else if (searchQuery.isNotBlank()) "No matching Olive users for \"$searchQuery\""
+                  else "None of your contacts are on Olive yet",
+                  fontWeight = FontWeight.Bold,
+                  fontSize = 13.sp,
+                  color = NaturalPrimary,
                 )
                 Text(
-                  text = "When you save someone who hasn't saved your number yet, they will appear here.",
-                  style = MaterialTheme.typography.bodySmall.copy(
-                    color = NaturalOnSurfaceVariant,
-                    textAlign = TextAlign.Center,
-                  ),
-                  modifier = Modifier.padding(horizontal = 24.dp),
+                  "Invite them below so you can chat and play games together!",
+                  fontSize = 11.sp,
+                  color = NaturalOnSurfaceVariant,
+                  textAlign = TextAlign.Center,
                 )
               }
             }
           }
         } else {
-          items(filteredPendingContacts) { user ->
-            PendingContactCard(user = user)
+          items(filteredOnOlive, key = { it.oliveUser.id }) { matched ->
+            OliveContactCard(
+              matchedContact = matched,
+              onChatClick = { onChatWithFriend(matched.oliveUser) },
+              onVoiceCallClick = { onVoiceCallFriend(matched.oliveUser) },
+              onPlayClick = { onPlayGameFriend(matched.oliveUser) },
+              onSendFriendRequest = { onSendFriendRequest(matched.oliveUser) },
+              onAcceptRequest = { onAcceptRequest(matched.oliveUser) },
+              onDeclineRequest = { onRejectRequest(matched.oliveUser) },
+              onRemoveFriend = { onRemoveFriend(matched.oliveUser) },
+              onBlockUser = { onBlockUser(matched.oliveUser) },
+            )
           }
         }
-      } else {
-        // Mutual Contacts List (Tab 0, 2, 3)
+      }
+
+      // =====================================================================
+      // SECTION 2: INVITE TO OLIVE (Contacts not registered on Olive)
+      // =====================================================================
+      if (selectedTab == 0 || selectedTab == 2) {
+        item {
+          Row(
+            modifier = Modifier
+              .fillMaxWidth()
+              .padding(top = 10.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+          ) {
+            Row(
+              verticalAlignment = Alignment.CenterVertically,
+              horizontalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+              Text(
+                text = "INVITE TO OLIVE (${filteredInvite.size})",
+                fontWeight = FontWeight.Bold,
+                fontSize = 14.sp,
+                color = NaturalPrimary,
+              )
+              Surface(
+                shape = RoundedCornerShape(percent = 50),
+                color = Color(0xFFF1F5F9),
+              ) {
+                Text(
+                  "Not Registered",
+                  fontSize = 10.sp,
+                  fontWeight = FontWeight.Bold,
+                  color = Color(0xFF475569),
+                  modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+                )
+              }
+            }
+            Text(
+              "Native SMS/Share",
+              fontSize = 11.sp,
+              color = NaturalOnSurfaceVariant,
+            )
+          }
+        }
+
+        if (filteredInvite.isEmpty()) {
+          item {
+            Card(
+              shape = RoundedCornerShape(16.dp),
+              colors = CardDefaults.cardColors(containerColor = Color.White),
+              border = androidx.compose.foundation.BorderStroke(1.dp, NaturalCardBorder),
+              modifier = Modifier.fillMaxWidth(),
+            ) {
+              Column(
+                modifier = Modifier
+                  .fillMaxWidth()
+                  .padding(20.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+              ) {
+                Text("🎉", fontSize = 28.sp)
+                Text(
+                  if (!isContactsPermissionGranted) "Grant contacts permission to invite friends"
+                  else if (searchQuery.isNotBlank()) "No unregistered contacts match \"$searchQuery\""
+                  else "All your contacts are already on Olive!",
+                  fontWeight = FontWeight.Bold,
+                  fontSize = 13.sp,
+                  color = NaturalPrimary,
+                )
+              }
+            }
+          }
+        } else {
+          items(filteredInvite, key = { it.id }) { contact ->
+            InviteContactCard(
+              contact = contact,
+              onInviteClick = { onInviteContact(contact) },
+            )
+          }
+        }
+      }
+
+      // =====================================================================
+      // SECTION 3: ACCEPTED FRIENDS TAB
+      // =====================================================================
+      if (selectedTab == 3) {
         if (filteredFriends.isEmpty()) {
           item {
             Card(
@@ -418,34 +695,34 @@ fun FriendsScreen(
               ) {
                 Text("👥", fontSize = 36.sp)
                 Text(
-                  text = "No mutual contacts available",
+                  text = "No friends added yet",
                   style = MaterialTheme.typography.titleMedium.copy(
                     fontWeight = FontWeight.Bold,
                     color = NaturalPrimary,
                   ),
                 )
                 Text(
-                  text = "Chat unlocks only when both you and your contact have saved each other's phone numbers.",
+                  text = "Add contacts from 'On Olive' to chat, voice call, and play games together.",
                   style = MaterialTheme.typography.bodySmall.copy(
                     color = NaturalOnSurfaceVariant,
                     textAlign = TextAlign.Center,
                   ),
                 )
                 Button(
-                  onClick = { showAddFriendDialog = true },
+                  onClick = { selectedTab = 1 },
                   shape = RoundedCornerShape(12.dp),
                   colors = ButtonDefaults.buttonColors(containerColor = NaturalPrimary),
                   modifier = Modifier.padding(top = 6.dp),
                 ) {
                   Icon(Icons.Filled.PersonAdd, contentDescription = null, modifier = Modifier.size(18.dp))
                   Spacer(modifier = Modifier.width(6.dp))
-                  Text("Add Contact by Phone")
+                  Text("Find Friends on Olive")
                 }
               }
             }
           }
         } else {
-          items(filteredFriends) { friend ->
+          items(filteredFriends, key = { it.id }) { friend ->
             FriendItemCard(
               friend = friend,
               onChatClick = { onChatWithFriend(friend) },
@@ -459,7 +736,7 @@ fun FriendsScreen(
       }
     }
 
-    // Floating Action Button: Add Contact
+    // Floating Action Button: Add Contact Directly
     FloatingActionButton(
       onClick = { showAddFriendDialog = true },
       containerColor = NaturalPrimary,
@@ -467,101 +744,405 @@ fun FriendsScreen(
       shape = CircleShape,
       modifier = Modifier
         .align(Alignment.BottomEnd)
-        .padding(end = 24.dp, bottom = 100.dp)
+        .padding(end = 20.dp, bottom = 100.dp)
         .testTag("add_friend_fab"),
     ) {
       Icon(Icons.Filled.PersonAdd, contentDescription = "Add Contact")
     }
+  }
 
-    // Add Contact Modal Dialog (PRD Section 7)
-    if (showAddFriendDialog) {
-      AddFriendDialog(
-        onDismiss = { showAddFriendDialog = false },
-        onSubmit = { input ->
-          onAddFriendSubmit(input)
-          showAddFriendDialog = false
-        },
-        onScanQr = {
-          showAddFriendDialog = false
-          onOpenScanner()
-        },
-      )
-    }
+  // Dialog for direct phone addition / username search
+  if (showAddFriendDialog) {
+    AddFriendDialog(
+      onDismiss = { showAddFriendDialog = false },
+      onSubmit = { phone ->
+        onAddFriendSubmit(phone)
+        showAddFriendDialog = false
+      },
+      onScanQr = {
+        showAddFriendDialog = false
+        onOpenScanner()
+      },
+    )
   }
 }
 
+/**
+ * Card for contacts discovered on Olive.
+ * Shows Olive profile, relationship state, and permitted actions.
+ */
 @Composable
-fun PendingContactCard(
-  user: User,
-  modifier: Modifier = Modifier,
+fun OliveContactCard(
+  matchedContact: OliveMatchedContact,
+  onChatClick: () -> Unit,
+  onVoiceCallClick: () -> Unit,
+  onPlayClick: () -> Unit,
+  onSendFriendRequest: () -> Unit,
+  onAcceptRequest: () -> Unit,
+  onDeclineRequest: () -> Unit,
+  onRemoveFriend: () -> Unit,
+  onBlockUser: () -> Unit,
 ) {
+  val user = matchedContact.oliveUser
+  val contact = matchedContact.contact
+  val status = matchedContact.relationshipStatus
+  var menuExpanded by remember { mutableStateOf(false) }
+
   Card(
     shape = RoundedCornerShape(18.dp),
     colors = CardDefaults.cardColors(containerColor = Color.White),
     border = androidx.compose.foundation.BorderStroke(1.dp, NaturalCardBorder),
-    modifier = modifier
+    modifier = Modifier
       .fillMaxWidth()
-      .testTag("pending_contact_${user.id}"),
+      .shadow(1.dp, RoundedCornerShape(18.dp), ambientColor = NaturalPrimary.copy(alpha = 0.05f))
+      .testTag("olive_contact_card_${user.id}"),
+  ) {
+    Column(
+      modifier = Modifier.padding(14.dp),
+      verticalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+      Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically,
+      ) {
+        // Avatar + User Details
+        Row(
+          modifier = Modifier.weight(1f),
+          verticalAlignment = Alignment.CenterVertically,
+          horizontalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+          Box(modifier = Modifier.size(50.dp)) {
+            Box(
+              modifier = Modifier
+                .size(48.dp)
+                .clip(CircleShape)
+                .background(NaturalSecondaryContainer),
+            ) {
+              AsyncImage(
+                model = ImageRequest.Builder(LocalContext.current)
+                  .data(user.avatarUrl)
+                  .crossfade(true)
+                  .build(),
+                contentDescription = user.name,
+                contentScale = ContentScale.Crop,
+                modifier = Modifier.fillMaxSize(),
+              )
+            }
+            if (user.isOnline) {
+              Box(
+                modifier = Modifier
+                  .size(13.dp)
+                  .clip(CircleShape)
+                  .background(Color(0xFF2A9D8F))
+                  .border(2.dp, Color.White, CircleShape)
+                  .align(Alignment.BottomEnd),
+              )
+            }
+          }
+
+          Column(modifier = Modifier.weight(1f)) {
+            Row(
+              verticalAlignment = Alignment.CenterVertically,
+              horizontalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+              Text(
+                text = "${user.name} ${user.countryFlag}",
+                style = MaterialTheme.typography.titleMedium.copy(
+                  fontWeight = FontWeight.Bold,
+                  fontSize = 15.sp,
+                  color = NaturalPrimary,
+                ),
+              )
+              Icon(
+                Icons.Filled.Verified,
+                contentDescription = "Verified Olive Account",
+                tint = Color(0xFF2E7D32),
+                modifier = Modifier.size(15.dp),
+              )
+            }
+
+            Text(
+              text = user.username,
+              style = MaterialTheme.typography.bodySmall.copy(
+                color = NaturalOnSurfaceVariant,
+                fontSize = 12.sp,
+              ),
+            )
+
+            // Contact book name label
+            Text(
+              text = "Saved as: ${contact.displayName} • ${contact.normalizedPhoneNumber}",
+              style = MaterialTheme.typography.labelSmall.copy(
+                color = Color(0xFF64748B),
+                fontSize = 10.sp,
+              ),
+            )
+          }
+        }
+
+        // Relationship options menu (only if friends or has options)
+        if (status == ContactRelationshipStatus.FRIENDS || status == ContactRelationshipStatus.NONE) {
+          Box {
+            IconButton(onClick = { menuExpanded = true }) {
+              Icon(Icons.Filled.MoreVert, contentDescription = "Options", tint = NaturalOnSurfaceVariant)
+            }
+
+            DropdownMenu(
+              expanded = menuExpanded,
+              onDismissRequest = { menuExpanded = false },
+            ) {
+              if (status == ContactRelationshipStatus.FRIENDS) {
+                DropdownMenuItem(
+                  text = { Text("Remove Friend", color = Color(0xFFBA1A1A)) },
+                  onClick = {
+                    onRemoveFriend()
+                    menuExpanded = false
+                  },
+                )
+              }
+              DropdownMenuItem(
+                text = { Text("🚫 Block User", color = Color(0xFFBA1A1A)) },
+                onClick = {
+                  onBlockUser()
+                  menuExpanded = false
+                },
+              )
+            }
+          }
+        }
+      }
+
+      // Contextual Action Buttons based on Relationship State
+      when (status) {
+        ContactRelationshipStatus.FRIENDS -> {
+          // Permitted actions: Message / Call / Play
+          Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+          ) {
+            Button(
+              onClick = onChatClick,
+              shape = RoundedCornerShape(10.dp),
+              colors = ButtonDefaults.buttonColors(
+                containerColor = NaturalPrimaryContainer,
+                contentColor = NaturalPrimary,
+              ),
+              modifier = Modifier
+                .weight(1f)
+                .testTag("olive_contact_chat_${user.id}"),
+            ) {
+              Icon(Icons.Filled.ChatBubble, contentDescription = null, modifier = Modifier.size(14.dp))
+              Spacer(modifier = Modifier.width(4.dp))
+              Text("Chat", fontWeight = FontWeight.Bold, fontSize = 11.sp)
+            }
+
+            Button(
+              onClick = onVoiceCallClick,
+              shape = RoundedCornerShape(10.dp),
+              colors = ButtonDefaults.buttonColors(
+                containerColor = Color(0xFFE8F5E9),
+                contentColor = Color(0xFF1B5E20),
+              ),
+              modifier = Modifier
+                .weight(1f)
+                .testTag("olive_contact_call_${user.id}"),
+            ) {
+              Icon(Icons.Filled.Call, contentDescription = null, modifier = Modifier.size(14.dp))
+              Spacer(modifier = Modifier.width(4.dp))
+              Text("Voice", fontWeight = FontWeight.Bold, fontSize = 11.sp)
+            }
+
+            Button(
+              onClick = onPlayClick,
+              shape = RoundedCornerShape(10.dp),
+              colors = ButtonDefaults.buttonColors(
+                containerColor = NaturalSecondaryContainer,
+                contentColor = NaturalPrimary,
+              ),
+              modifier = Modifier
+                .weight(1f)
+                .testTag("olive_contact_play_${user.id}"),
+            ) {
+              Icon(Icons.Filled.SportsEsports, contentDescription = null, modifier = Modifier.size(14.dp))
+              Spacer(modifier = Modifier.width(4.dp))
+              Text("Play", fontWeight = FontWeight.Bold, fontSize = 11.sp)
+            }
+          }
+        }
+
+        ContactRelationshipStatus.REQUEST_SENT -> {
+          Surface(
+            shape = RoundedCornerShape(10.dp),
+            color = Color(0xFFF1F5F9),
+            border = androidx.compose.foundation.BorderStroke(1.dp, Color(0xFFCBD5E1)),
+            modifier = Modifier.fillMaxWidth(),
+          ) {
+            Row(
+              modifier = Modifier.padding(vertical = 8.dp, horizontal = 12.dp),
+              horizontalArrangement = Arrangement.Center,
+              verticalAlignment = Alignment.CenterVertically,
+            ) {
+              Icon(
+                Icons.Filled.HourglassTop,
+                contentDescription = null,
+                tint = NaturalOnSurfaceVariant,
+                modifier = Modifier.size(14.dp),
+              )
+              Spacer(modifier = Modifier.width(6.dp))
+              Text(
+                "Friend Request Sent • Pending Confirmation",
+                fontSize = 11.sp,
+                fontWeight = FontWeight.SemiBold,
+                color = NaturalOnSurfaceVariant,
+              )
+            }
+          }
+        }
+
+        ContactRelationshipStatus.REQUEST_RECEIVED -> {
+          Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+          ) {
+            Button(
+              onClick = onAcceptRequest,
+              shape = RoundedCornerShape(10.dp),
+              colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF2E7D32)),
+              modifier = Modifier
+                .weight(1f)
+                .testTag("olive_contact_accept_${user.id}"),
+            ) {
+              Icon(Icons.Filled.Check, contentDescription = null, modifier = Modifier.size(15.dp))
+              Spacer(modifier = Modifier.width(6.dp))
+              Text("Accept", fontWeight = FontWeight.Bold, fontSize = 12.sp)
+            }
+
+            OutlinedButton(
+              onClick = onDeclineRequest,
+              shape = RoundedCornerShape(10.dp),
+              colors = ButtonDefaults.outlinedButtonColors(contentColor = Color(0xFFBA1A1A)),
+              modifier = Modifier
+                .weight(1f)
+                .testTag("olive_contact_decline_${user.id}"),
+            ) {
+              Icon(Icons.Filled.Close, contentDescription = null, modifier = Modifier.size(15.dp))
+              Spacer(modifier = Modifier.width(6.dp))
+              Text("Decline", fontWeight = FontWeight.Bold, fontSize = 12.sp)
+            }
+          }
+        }
+
+        ContactRelationshipStatus.NONE -> {
+          Button(
+            onClick = onSendFriendRequest,
+            shape = RoundedCornerShape(10.dp),
+            colors = ButtonDefaults.buttonColors(containerColor = NaturalPrimary),
+            modifier = Modifier
+              .fillMaxWidth()
+              .testTag("olive_contact_add_friend_${user.id}"),
+          ) {
+            Icon(Icons.Filled.PersonAdd, contentDescription = null, modifier = Modifier.size(16.dp))
+            Spacer(modifier = Modifier.width(6.dp))
+            Text("Add Friend", fontWeight = FontWeight.Bold, fontSize = 12.sp)
+          }
+        }
+
+        ContactRelationshipStatus.BLOCKED -> {
+          Surface(
+            shape = RoundedCornerShape(10.dp),
+            color = Color(0xFFFFEBEE),
+            modifier = Modifier.fillMaxWidth(),
+          ) {
+            Text(
+              "🚫 Blocked",
+              fontSize = 11.sp,
+              fontWeight = FontWeight.Bold,
+              color = Color(0xFFC62828),
+              textAlign = TextAlign.Center,
+              modifier = Modifier.padding(vertical = 8.dp),
+            )
+          }
+        }
+      }
+    }
+  }
+}
+
+/**
+ * Card for contacts who are not registered on Olive.
+ * Offers native OS SMS/Share sheet integration.
+ */
+@Composable
+fun InviteContactCard(
+  contact: DeviceContact,
+  onInviteClick: () -> Unit,
+) {
+  Card(
+    shape = RoundedCornerShape(16.dp),
+    colors = CardDefaults.cardColors(containerColor = Color.White),
+    border = androidx.compose.foundation.BorderStroke(1.dp, NaturalCardBorder),
+    modifier = Modifier
+      .fillMaxWidth()
+      .testTag("invite_contact_card_${contact.id}"),
   ) {
     Row(
       modifier = Modifier
         .fillMaxWidth()
-        .padding(16.dp),
+        .padding(horizontal = 16.dp, vertical = 12.dp),
+      horizontalArrangement = Arrangement.SpaceBetween,
       verticalAlignment = Alignment.CenterVertically,
-      horizontalArrangement = Arrangement.spacedBy(14.dp),
     ) {
-      Box(
-        modifier = Modifier
-          .size(50.dp)
-          .clip(CircleShape)
-          .background(NaturalSecondaryContainer),
-        contentAlignment = Alignment.Center,
+      Row(
+        modifier = Modifier.weight(1f),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
       ) {
-        AsyncImage(
-          model = ImageRequest.Builder(LocalContext.current)
-            .data(user.avatarUrl)
-            .crossfade(true)
-            .build(),
-          contentDescription = user.name,
-          contentScale = ContentScale.Crop,
-          modifier = Modifier.fillMaxSize(),
-        )
+        // Initials avatar
+        Box(
+          modifier = Modifier
+            .size(44.dp)
+            .clip(CircleShape)
+            .background(Color(0xFFE2E8F0)),
+          contentAlignment = Alignment.Center,
+        ) {
+          val initials = contact.displayName.trim().take(1).uppercase()
+          Text(
+            text = if (initials.isNotBlank()) initials else "👤",
+            fontSize = 16.sp,
+            fontWeight = FontWeight.Bold,
+            color = NaturalPrimary,
+          )
+        }
+
+        Column {
+          Text(
+            text = contact.displayName,
+            fontWeight = FontWeight.Bold,
+            fontSize = 14.sp,
+            color = NaturalPrimary,
+          )
+          Text(
+            text = contact.normalizedPhoneNumber,
+            fontSize = 12.sp,
+            color = NaturalOnSurfaceVariant,
+          )
+        }
       }
 
-      Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-        Row(
-          verticalAlignment = Alignment.CenterVertically,
-          horizontalArrangement = Arrangement.spacedBy(6.dp),
-        ) {
-          Text(
-            text = "${user.name} ${user.countryFlag}",
-            style = MaterialTheme.typography.titleMedium.copy(
-              fontWeight = FontWeight.Bold,
-              color = NaturalPrimary,
-            ),
-          )
-        }
-        Text(
-          text = user.username,
-          style = MaterialTheme.typography.bodySmall.copy(color = NaturalOnSurfaceVariant),
-        )
-        Surface(
-          shape = RoundedCornerShape(percent = 50),
-          color = Color(0xFFFFF3E0),
-        ) {
-          Text(
-            text = "🔒 Awaiting mutual save",
-            fontSize = 10.sp,
-            fontWeight = FontWeight.Bold,
-            color = Color(0xFFE65100),
-            modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
-          )
-        }
-        Text(
-          text = "Not available for chat yet. Once this person saves your number, private chat unlocks.",
-          fontSize = 11.sp,
-          color = NaturalOnSurfaceVariant,
-        )
+      Button(
+        onClick = onInviteClick,
+        shape = RoundedCornerShape(12.dp),
+        colors = ButtonDefaults.buttonColors(
+          containerColor = NaturalSecondaryContainer,
+          contentColor = NaturalPrimary,
+        ),
+        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
+        modifier = Modifier.testTag("invite_contact_button_${contact.id}"),
+      ) {
+        Icon(Icons.Filled.Send, contentDescription = null, modifier = Modifier.size(14.dp))
+        Spacer(modifier = Modifier.width(6.dp))
+        Text("Invite", fontWeight = FontWeight.Bold, fontSize = 12.sp)
       }
     }
   }
@@ -776,83 +1357,6 @@ fun FriendItemCard(
           Icon(Icons.Filled.SportsEsports, contentDescription = null, modifier = Modifier.size(15.dp))
           Spacer(modifier = Modifier.width(4.dp))
           Text("Play", fontWeight = FontWeight.Bold, fontSize = 11.sp)
-        }
-      }
-    }
-  }
-}
-
-@Composable
-fun FriendRequestCard(
-  user: User,
-  onAccept: () -> Unit,
-  onReject: () -> Unit,
-) {
-  Card(
-    shape = RoundedCornerShape(18.dp),
-    colors = CardDefaults.cardColors(containerColor = Color.White),
-    border = androidx.compose.foundation.BorderStroke(1.dp, NaturalCardBorder),
-    modifier = Modifier.fillMaxWidth(),
-  ) {
-    Row(
-      modifier = Modifier
-        .fillMaxWidth()
-        .padding(16.dp),
-      horizontalArrangement = Arrangement.SpaceBetween,
-      verticalAlignment = Alignment.CenterVertically,
-    ) {
-      Row(
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(12.dp),
-      ) {
-        Box(
-          modifier = Modifier
-            .size(48.dp)
-            .clip(CircleShape)
-            .background(NaturalSecondaryContainer),
-        ) {
-          AsyncImage(
-            model = ImageRequest.Builder(LocalContext.current)
-              .data(user.avatarUrl)
-              .crossfade(true)
-              .build(),
-            contentDescription = user.name,
-            contentScale = ContentScale.Crop,
-            modifier = Modifier.fillMaxSize(),
-          )
-        }
-        Column {
-          Text(
-            text = "${user.name} ${user.countryFlag}",
-            fontWeight = FontWeight.Bold,
-            color = NaturalPrimary,
-          )
-          Text(
-            text = user.username,
-            style = MaterialTheme.typography.bodySmall.copy(color = NaturalOnSurfaceVariant),
-          )
-        }
-      }
-
-      Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-        IconButton(
-          onClick = onAccept,
-          modifier = Modifier
-            .size(38.dp)
-            .background(NaturalPrimary, CircleShape)
-            .testTag("accept_friend_request_button"),
-        ) {
-          Icon(Icons.Filled.Check, contentDescription = "Accept", tint = NaturalOnPrimary)
-        }
-
-        IconButton(
-          onClick = onReject,
-          modifier = Modifier
-            .size(38.dp)
-            .background(Color(0xFFFFD6D6), CircleShape)
-            .testTag("reject_friend_request_button"),
-        ) {
-          Icon(Icons.Filled.Close, contentDescription = "Reject", tint = Color(0xFFBA1A1A))
         }
       }
     }

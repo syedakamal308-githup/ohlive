@@ -1,20 +1,31 @@
 package com.example.ui
 
+import android.Manifest
+import android.content.Context
+import android.content.pm.PackageManager
+import androidx.core.content.ContextCompat
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.data.AddContactResult
+import com.example.data.ContactsManager
+import com.example.data.FirebaseBackendService
 import com.example.data.RealBackendRepository
 import com.example.data.SampleData
 import com.example.data.SessionManager
+import com.example.model.AccountState
 import com.example.model.AnimeAvatar
 import com.example.model.AuthSession
 import com.example.model.CallStatus
 import com.example.model.ChatMessage
+import com.example.model.ContactRelationshipStatus
+import com.example.model.DeviceContact
 import com.example.model.FriendRequestState
 import com.example.model.GameRoom
 import com.example.model.GameType
 import com.example.model.LoungeNotification
 import com.example.model.MessageType
+import com.example.model.OliveContactDiscoveryResult
+import com.example.model.OliveMatchedContact
 import com.example.model.PrivacySettings
 import com.example.model.RelationshipLevel
 import com.example.model.ReportReason
@@ -42,7 +53,11 @@ data class OliveUiState(
   val besties: List<User> = emptyList(),
   val friends: List<User> = emptyList(), // Eligible mutual contacts
   val pendingContacts: List<User> = emptyList(), // Saved contacts awaiting mutual confirmation
-  val isContactsPermissionGranted: Boolean = true,
+  val onOliveContacts: List<OliveMatchedContact> = emptyList(),
+  val inviteContacts: List<DeviceContact> = emptyList(),
+  val isDiscoveringContacts: Boolean = false,
+  val contactsDiscoveryError: String? = null,
+  val isContactsPermissionGranted: Boolean = false,
   val isAddContactDialogOpen: Boolean = false,
   val addContactPhoneInput: String = "",
   val addContactFeedback: String? = null,
@@ -121,26 +136,49 @@ class OliveViewModel : ViewModel() {
 
   fun initializeSession(manager: SessionManager) {
     sessionManager = manager
-    if (manager.hasValidSession()) {
-      val token = manager.getStoredToken()
-      val userId = manager.getStoredUserId()
-      if (token != null && userId != null) {
-        val user = RealBackendRepository.validateSession(token, userId)
-        if (user != null) {
+    viewModelScope.launch {
+      val currentFirebaseUser = FirebaseBackendService.getCurrentUser()
+      if (currentFirebaseUser != null) {
+        val firestoreProfile = FirebaseBackendService.getUserProfile(currentFirebaseUser.uid)
+        if (firestoreProfile != null && firestoreProfile.accountState == AccountState.ACTIVE) {
+          val session = AuthSession(
+            token = "fb_session_${currentFirebaseUser.uid}",
+            userId = firestoreProfile.id,
+          )
+          manager.saveSession(session.token, session.userId, session.expiresAtMillis)
           _uiState.update {
             it.copy(
-              currentUser = user,
+              currentUser = firestoreProfile,
               isLoggedIn = true,
               currentTab = OliveTab.CHATS,
             )
           }
-          refreshUserData(user.id)
-          return
+          refreshUserData(firestoreProfile.id)
+          return@launch
         }
       }
-      manager.clearSession()
+
+      if (manager.hasValidSession()) {
+        val token = manager.getStoredToken()
+        val userId = manager.getStoredUserId()
+        if (token != null && userId != null) {
+          val user = RealBackendRepository.validateSession(token, userId)
+          if (user != null) {
+            _uiState.update {
+              it.copy(
+                currentUser = user,
+                isLoggedIn = true,
+                currentTab = OliveTab.CHATS,
+              )
+            }
+            refreshUserData(user.id)
+            return@launch
+          }
+        }
+        manager.clearSession()
+      }
+      _uiState.update { it.copy(isLoggedIn = false) }
     }
-    _uiState.update { it.copy(isLoggedIn = false) }
   }
 
   // --- Auth Flow ---
@@ -414,26 +452,154 @@ class OliveViewModel : ViewModel() {
     }
   }
 
-  // --- Friends Management ---
-  fun acceptFriendRequest(user: User) {
-    val currentUserId = _uiState.value.currentUser.id
-    RealBackendRepository.acceptFriendRequest(currentUserId, user.id)
-    _uiState.update { it.copy(snackbarMessage = "Added ${user.name} as a friend! 🎉") }
-    refreshUserData(currentUserId)
+  // --- Real Contact Discovery & Matching (PRD Phase 2) ---
+  fun discoverContacts(context: Context) {
+    val currentUser = _uiState.value.currentUser
+    if (currentUser.id.isBlank()) return
+
+    val hasPermission = ContextCompat.checkSelfPermission(
+      context,
+      Manifest.permission.READ_CONTACTS
+    ) == PackageManager.PERMISSION_GRANTED
+
+    _uiState.update { it.copy(isContactsPermissionGranted = hasPermission) }
+
+    if (!hasPermission) {
+      return
+    }
+
+    viewModelScope.launch {
+      _uiState.update { it.copy(isDiscoveringContacts = true, contactsDiscoveryError = null) }
+      val result = ContactsManager.discoverOliveContacts(
+        context = context,
+        currentUserId = currentUser.id,
+        currentUserPhone = currentUser.phone,
+      )
+      result.fold(
+        onSuccess = { discoveryResult ->
+          val activeFriends = discoveryResult.onOliveUsers
+            .filter { it.relationshipStatus == ContactRelationshipStatus.FRIENDS }
+            .map { it.oliveUser }
+
+          val incomingRequests = discoveryResult.onOliveUsers
+            .filter { it.relationshipStatus == ContactRelationshipStatus.REQUEST_RECEIVED }
+            .map { it.oliveUser }
+
+          _uiState.update { state ->
+            state.copy(
+              onOliveContacts = discoveryResult.onOliveUsers,
+              inviteContacts = discoveryResult.inviteContacts,
+              friends = if (activeFriends.isNotEmpty()) activeFriends else state.friends,
+              pendingRequests = incomingRequests,
+              isDiscoveringContacts = false,
+              contactsDiscoveryError = null,
+            )
+          }
+        },
+        onFailure = { error ->
+          _uiState.update {
+            it.copy(
+              isDiscoveringContacts = false,
+              contactsDiscoveryError = error.localizedMessage ?: "Unable to connect to backend server",
+            )
+          }
+        }
+      )
+    }
   }
 
-  fun rejectFriendRequest(user: User) {
-    val currentUserId = _uiState.value.currentUser.id
-    RealBackendRepository.declineFriendRequest(currentUserId, user.id)
-    _uiState.update { it.copy(snackbarMessage = "Declined friend request") }
-    refreshUserData(currentUserId)
+  fun inviteContact(context: Context, contact: DeviceContact) {
+    val launched = ContactsManager.openNativeInviteShare(context, contact)
+    if (launched) {
+      _uiState.update { it.copy(snackbarMessage = "Opened invite for ${contact.displayName} 🌿") }
+    } else {
+      _uiState.update { it.copy(snackbarMessage = "Could not launch sharing app on this device.") }
+    }
   }
 
-  fun removeFriend(user: User) {
+  // --- Real Friends Management via Firestore ---
+  fun sendFriendRequestToUser(targetUser: User, context: Context? = null) {
     val currentUserId = _uiState.value.currentUser.id
-    RealBackendRepository.removeFriend(currentUserId, user.id)
-    _uiState.update { it.copy(snackbarMessage = "Removed ${user.name} from friends") }
-    refreshUserData(currentUserId)
+    viewModelScope.launch {
+      // 1. Send via real Firestore
+      val result = FirebaseBackendService.sendFriendRequest(currentUserId, targetUser.id)
+      result.fold(
+        onSuccess = {
+          _uiState.update { it.copy(snackbarMessage = "Friend request sent to ${targetUser.name}! 🌿") }
+          if (context != null) {
+            discoverContacts(context)
+          } else {
+            refreshUserData(currentUserId)
+          }
+        },
+        onFailure = { error ->
+          _uiState.update { it.copy(snackbarMessage = "Failed to send request: ${error.localizedMessage}") }
+        }
+      )
+    }
+  }
+
+  fun acceptFriendRequest(user: User, context: Context? = null) {
+    val currentUserId = _uiState.value.currentUser.id
+    viewModelScope.launch {
+      val result = FirebaseBackendService.acceptFriendRequest(currentUserId, user.id)
+      result.fold(
+        onSuccess = {
+          RealBackendRepository.acceptFriendRequest(currentUserId, user.id)
+          _uiState.update { it.copy(snackbarMessage = "Added ${user.name} as a friend! 🎉") }
+          if (context != null) {
+            discoverContacts(context)
+          } else {
+            refreshUserData(currentUserId)
+          }
+        },
+        onFailure = { error ->
+          _uiState.update { it.copy(snackbarMessage = "Failed to accept request: ${error.localizedMessage}") }
+        }
+      )
+    }
+  }
+
+  fun rejectFriendRequest(user: User, context: Context? = null) {
+    val currentUserId = _uiState.value.currentUser.id
+    viewModelScope.launch {
+      val result = FirebaseBackendService.declineFriendRequest(currentUserId, user.id)
+      result.fold(
+        onSuccess = {
+          RealBackendRepository.declineFriendRequest(currentUserId, user.id)
+          _uiState.update { it.copy(snackbarMessage = "Declined friend request") }
+          if (context != null) {
+            discoverContacts(context)
+          } else {
+            refreshUserData(currentUserId)
+          }
+        },
+        onFailure = { error ->
+          _uiState.update { it.copy(snackbarMessage = "Failed to decline request: ${error.localizedMessage}") }
+        }
+      )
+    }
+  }
+
+  fun removeFriend(user: User, context: Context? = null) {
+    val currentUserId = _uiState.value.currentUser.id
+    viewModelScope.launch {
+      val result = FirebaseBackendService.removeFriend(currentUserId, user.id)
+      result.fold(
+        onSuccess = {
+          RealBackendRepository.removeFriend(currentUserId, user.id)
+          _uiState.update { it.copy(snackbarMessage = "Removed ${user.name} from friends") }
+          if (context != null) {
+            discoverContacts(context)
+          } else {
+            refreshUserData(currentUserId)
+          }
+        },
+        onFailure = { error ->
+          _uiState.update { it.copy(snackbarMessage = "Failed to remove friend: ${error.localizedMessage}") }
+        }
+      )
+    }
   }
 
   fun updateRelationshipLevel(user: User, level: RelationshipLevel) {
@@ -443,18 +609,46 @@ class OliveViewModel : ViewModel() {
     refreshUserData(currentUserId)
   }
 
-  fun blockUser(user: User) {
+  fun blockUser(user: User, context: Context? = null) {
     val currentUserId = _uiState.value.currentUser.id
-    RealBackendRepository.blockUser(currentUserId, user.id)
-    _uiState.update { it.copy(snackbarMessage = "Blocked ${user.name}") }
-    refreshUserData(currentUserId)
+    viewModelScope.launch {
+      val result = FirebaseBackendService.blockUser(currentUserId, user.id)
+      result.fold(
+        onSuccess = {
+          RealBackendRepository.blockUser(currentUserId, user.id)
+          _uiState.update { it.copy(snackbarMessage = "Blocked ${user.name}") }
+          if (context != null) {
+            discoverContacts(context)
+          } else {
+            refreshUserData(currentUserId)
+          }
+        },
+        onFailure = { error ->
+          _uiState.update { it.copy(snackbarMessage = "Failed to block user: ${error.localizedMessage}") }
+        }
+      )
+    }
   }
 
-  fun unblockUser(user: User) {
+  fun unblockUser(user: User, context: Context? = null) {
     val currentUserId = _uiState.value.currentUser.id
-    RealBackendRepository.unblockUser(currentUserId, user.id)
-    _uiState.update { it.copy(snackbarMessage = "Unblocked ${user.name}") }
-    refreshUserData(currentUserId)
+    viewModelScope.launch {
+      val result = FirebaseBackendService.removeFriend(currentUserId, user.id)
+      result.fold(
+        onSuccess = {
+          RealBackendRepository.unblockUser(currentUserId, user.id)
+          _uiState.update { it.copy(snackbarMessage = "Unblocked ${user.name}") }
+          if (context != null) {
+            discoverContacts(context)
+          } else {
+            refreshUserData(currentUserId)
+          }
+        },
+        onFailure = { error ->
+          _uiState.update { it.copy(snackbarMessage = "Failed to unblock user: ${error.localizedMessage}") }
+        }
+      )
+    }
   }
 
   // --- Rooms & Authoritative PIN Codes ---

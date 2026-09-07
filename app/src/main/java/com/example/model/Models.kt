@@ -1,5 +1,38 @@
 package com.example.model
 
+data class UserRelationships(
+  val friendUids: Set<String> = emptySet(),
+  val sentRequestUids: Set<String> = emptySet(),
+  val receivedRequestUids: Set<String> = emptySet(),
+  val blockedUids: Set<String> = emptySet(),
+)
+
+data class DeviceContact(
+  val id: String,
+  val displayName: String,
+  val rawPhoneNumber: String,
+  val normalizedPhoneNumber: String,
+)
+
+enum class ContactRelationshipStatus {
+  NONE,
+  REQUEST_SENT,
+  REQUEST_RECEIVED,
+  FRIENDS,
+  BLOCKED,
+}
+
+data class OliveMatchedContact(
+  val contact: DeviceContact,
+  val oliveUser: User,
+  val relationshipStatus: ContactRelationshipStatus = ContactRelationshipStatus.NONE,
+)
+
+data class OliveContactDiscoveryResult(
+  val onOliveUsers: List<OliveMatchedContact> = emptyList(),
+  val inviteContacts: List<DeviceContact> = emptyList(),
+)
+
 enum class RelationshipLevel(val label: String, val badge: String) {
   FRIEND("Friend", "👤"),
   CLOSE_FRIEND("Close Friend", "💚"),
@@ -67,7 +100,8 @@ data class AuthSession(
 )
 
 sealed interface OtpRequestResult {
-  data class Success(val generatedOtp: String, val message: String) : OtpRequestResult
+  data class CodeSent(val verificationId: String, val message: String = "Verification code sent via SMS.") : OtpRequestResult
+  data class InstantVerified(val user: User, val session: AuthSession) : OtpRequestResult
   data class AccountNotFound(val message: String) : OtpRequestResult
   data class PhoneAlreadyRegistered(val message: String) : OtpRequestResult
   data class Error(val message: String) : OtpRequestResult
@@ -75,7 +109,7 @@ sealed interface OtpRequestResult {
 
 sealed interface VerifyOtpResult {
   data class LoginSuccess(val user: User, val session: AuthSession) : VerifyOtpResult
-  data class RegistrationVerified(val phone: String) : VerifyOtpResult
+  data class RegistrationVerified(val phone: String, val uid: String) : VerifyOtpResult
   data class InvalidOtp(val message: String) : VerifyOtpResult
   data class AccountNotFound(val message: String) : VerifyOtpResult
   data class Error(val message: String) : VerifyOtpResult

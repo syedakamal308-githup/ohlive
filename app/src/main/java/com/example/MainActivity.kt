@@ -18,6 +18,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.data.SessionManager
 import com.example.model.GameType
@@ -61,6 +62,7 @@ class MainActivity : ComponentActivity() {
   override fun onCreate(savedInstanceState: Bundle?) {
     super.onCreate(savedInstanceState)
     enableEdgeToEdge()
+    com.example.data.FirebaseBackendService.initialize(applicationContext)
     viewModel.initializeSession(SessionManager(this))
     setContent {
       val uiState by viewModel.uiState.collectAsStateWithLifecycle()
@@ -201,24 +203,33 @@ fun OliveApp(
           }
 
           OliveTab.FRIENDS -> {
+            val context = LocalContext.current
             FriendsScreen(
               friends = uiState.friends,
               pendingContacts = uiState.pendingContacts,
               pendingRequests = uiState.pendingRequests,
+              onOliveContacts = uiState.onOliveContacts,
+              inviteContacts = uiState.inviteContacts,
+              isDiscoveringContacts = uiState.isDiscoveringContacts,
+              contactsDiscoveryError = uiState.contactsDiscoveryError,
               isContactsPermissionGranted = uiState.isContactsPermissionGranted,
               onToggleContactsPermission = { viewModel.setContactsPermission(it) },
+              onDiscoverContacts = { viewModel.discoverContacts(context) },
+              onSendFriendRequest = { user -> viewModel.sendFriendRequestToUser(user, context) },
+              onInviteContact = { contact -> viewModel.inviteContact(context, contact) },
               onChatWithFriend = { viewModel.openChat(it) },
               onChallengeFriend = { user -> viewModel.openCreateGameDialog(user) },
               onVoiceCallFriend = { user -> viewModel.startVoiceCall(user) },
               onPlayGameFriend = { user -> viewModel.openCreateGameDialog(user) },
               onInviteFriendsClick = { viewModel.openInviteFriendsDialog() },
-              onRefreshContactsClick = { viewModel.refreshContacts() },
-              onAcceptRequest = { viewModel.acceptFriendRequest(it) },
-              onRejectRequest = { viewModel.rejectFriendRequest(it) },
+              onRefreshContactsClick = { viewModel.discoverContacts(context) },
+              onAcceptRequest = { viewModel.acceptFriendRequest(it, context) },
+              onRejectRequest = { viewModel.rejectFriendRequest(it, context) },
+              onRemoveFriend = { viewModel.removeFriend(it, context) },
               onUpdateRelationshipLevel = { user, level ->
                 viewModel.updateRelationshipLevel(user, level)
               },
-              onBlockUser = { viewModel.blockUser(it) },
+              onBlockUser = { viewModel.blockUser(it, context) },
               onOpenMyQr = { viewModel.openMyQrCode() },
               onOpenScanner = { viewModel.openQrScanner() },
               onAddFriendSubmit = { viewModel.addContactByPhone(it) },
