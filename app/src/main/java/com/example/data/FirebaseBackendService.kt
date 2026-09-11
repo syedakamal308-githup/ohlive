@@ -310,6 +310,8 @@ object FirebaseBackendService {
       val sentRequests = mutableSetOf<String>()
       val receivedRequests = mutableSetOf<String>()
 
+      val levels = mutableMapOf<String, com.example.model.RelationshipLevel>()
+
       // 1. Friendships where user is a participant
       val friendshipsSnapshot = firestore.collection("friendships")
         .whereArrayContains("users", currentUserId)
@@ -322,7 +324,16 @@ object FirebaseBackendService {
         val otherUid = users.firstOrNull { it != currentUserId } ?: continue
 
         when (status) {
-          "ACCEPTED" -> friends.add(otherUid)
+          "ACCEPTED" -> {
+            friends.add(otherUid)
+            val levelStr = doc.getString("relationshipLevel") ?: "FRIEND"
+            val level = try {
+              com.example.model.RelationshipLevel.valueOf(levelStr)
+            } catch (e: Exception) {
+              com.example.model.RelationshipLevel.FRIEND
+            }
+            levels[otherUid] = level
+          }
           "BLOCKED" -> blocked.add(otherUid)
         }
       }
@@ -361,6 +372,7 @@ object FirebaseBackendService {
           sentRequestUids = sentRequests,
           receivedRequestUids = receivedRequests,
           blockedUids = blocked,
+          levels = levels,
         )
       )
     } catch (e: Exception) {
@@ -496,6 +508,61 @@ object FirebaseBackendService {
       Result.success(Unit)
     } catch (e: Exception) {
       Log.e(TAG, "Error blocking user", e)
+      Result.failure(e)
+    }
+  }
+
+  /**
+   * Unblocks a user in Firestore.
+   */
+  suspend fun unblockUser(currentUserId: String, targetUserId: String): Result<Unit> = withContext(Dispatchers.IO) {
+    val firestore = getFirestore() ?: return@withContext Result.failure(IllegalStateException("Firestore unavailable"))
+    try {
+      val friendshipDocId = if (currentUserId < targetUserId) "${currentUserId}_${targetUserId}" else "${targetUserId}_${currentUserId}"
+      firestore.collection("friendships").document(friendshipDocId).delete().awaitTask()
+      Log.i(TAG, "User $targetUserId unblocked by $currentUserId")
+      Result.success(Unit)
+    } catch (e: Exception) {
+      Log.e(TAG, "Error unblocking user", e)
+      Result.failure(e)
+    }
+  }
+
+  /**
+   * Cancels an outgoing pending friend request in Firestore.
+   */
+  suspend fun cancelSentFriendRequest(senderId: String, receiverId: String): Result<Unit> = withContext(Dispatchers.IO) {
+    val firestore = getFirestore() ?: return@withContext Result.failure(IllegalStateException("Firestore unavailable"))
+    try {
+      val requestId = "${senderId}_${receiverId}"
+      firestore.collection("friend_requests").document(requestId).set(
+        mapOf("status" to "CANCELLED", "updatedAt" to System.currentTimeMillis()),
+        SetOptions.merge()
+      ).awaitTask()
+      Log.i(TAG, "Friend request cancelled between $senderId and $receiverId")
+      Result.success(Unit)
+    } catch (e: Exception) {
+      Log.e(TAG, "Error cancelling friend request", e)
+      Result.failure(e)
+    }
+  }
+
+  /**
+   * Updates friendship relationship level (FRIEND, CLOSE_FRIEND, BESTIE) in Firestore.
+   */
+  suspend fun updateRelationshipLevel(currentUserId: String, otherUserId: String, level: String): Result<Unit> = withContext(Dispatchers.IO) {
+    val firestore = getFirestore() ?: return@withContext Result.failure(IllegalStateException("Firestore unavailable"))
+    try {
+      val friendshipDocId = if (currentUserId < otherUserId) "${currentUserId}_${otherUserId}" else "${otherUserId}_${currentUserId}"
+      val updateData = mapOf(
+        "relationshipLevel" to level,
+        "updatedAt" to System.currentTimeMillis(),
+      )
+      firestore.collection("friendships").document(friendshipDocId).set(updateData, SetOptions.merge()).awaitTask()
+      Log.i(TAG, "Updated friendship level to $level for $friendshipDocId")
+      Result.success(Unit)
+    } catch (e: Exception) {
+      Log.e(TAG, "Error updating relationship level", e)
       Result.failure(e)
     }
   }

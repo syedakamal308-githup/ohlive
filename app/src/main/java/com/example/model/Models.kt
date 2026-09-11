@@ -5,6 +5,14 @@ data class UserRelationships(
   val sentRequestUids: Set<String> = emptySet(),
   val receivedRequestUids: Set<String> = emptySet(),
   val blockedUids: Set<String> = emptySet(),
+  val levels: Map<String, RelationshipLevel> = emptyMap(),
+)
+
+data class FriendRequestItem(
+  val requestId: String,
+  val user: User,
+  val createdAt: Long = System.currentTimeMillis(),
+  val isOutgoing: Boolean = false,
 )
 
 data class DeviceContact(
@@ -31,6 +39,15 @@ data class OliveMatchedContact(
 data class OliveContactDiscoveryResult(
   val onOliveUsers: List<OliveMatchedContact> = emptyList(),
   val inviteContacts: List<DeviceContact> = emptyList(),
+)
+
+data class InvitationRecord(
+  val id: String,
+  val inviterUserId: String,
+  val recipientContactName: String,
+  val inviteLink: String,
+  val createdAt: Long = System.currentTimeMillis(),
+  val status: String = "Sent", // "Sent", "Opened", "Registered"
 )
 
 enum class RelationshipLevel(val label: String, val badge: String) {
@@ -104,14 +121,19 @@ sealed interface OtpRequestResult {
   data class InstantVerified(val user: User, val session: AuthSession) : OtpRequestResult
   data class AccountNotFound(val message: String) : OtpRequestResult
   data class PhoneAlreadyRegistered(val message: String) : OtpRequestResult
+  data class ProviderNotConfigured(val message: String) : OtpRequestResult
+  data class RateLimited(val message: String, val cooldownRemaining: Int? = null) : OtpRequestResult
   data class Error(val message: String) : OtpRequestResult
 }
 
 sealed interface VerifyOtpResult {
   data class LoginSuccess(val user: User, val session: AuthSession) : VerifyOtpResult
-  data class RegistrationVerified(val phone: String, val uid: String) : VerifyOtpResult
+  data class RegistrationVerified(val phone: String, val uid: String, val sessionToken: String? = null) : VerifyOtpResult
   data class InvalidOtp(val message: String) : VerifyOtpResult
   data class AccountNotFound(val message: String) : VerifyOtpResult
+  data class ProviderNotConfigured(val message: String) : VerifyOtpResult
+  data class TooManyAttempts(val message: String) : VerifyOtpResult
+  data class Expired(val message: String) : VerifyOtpResult
   data class Error(val message: String) : VerifyOtpResult
 }
 
@@ -141,11 +163,18 @@ data class User(
   val username: String = "@user",
   val phone: String = "",
   val countryFlag: String = "🌐",
+  val country: String = "United States",
   val avatarUrl: String,
   val animeAvatarCategory: String = "Anime Girl",
   val status: String = "Available to chat",
   val isOnline: Boolean = false,
   val lastSeen: String = "Active just now",
+  val lastSeenTimestamp: Long = System.currentTimeMillis(),
+  val membership: String = "BASIC", // PRD Section 13: "BASIC", "PRO", "ELITE"
+  val createdAt: Long = System.currentTimeMillis(),
+  val updatedAt: Long = System.currentTimeMillis(),
+  val onlineStatus: String = "ONLINE", // PRD Section 11: "ONLINE", "OFFLINE"
+  val relationshipStatus: String = "Add Friend", // PRD Section 10: "Add Friend", "Request Sent", "Accept Request", "Friends", "Close Friend", "Bestie", "Blocked"
   val isBestie: Boolean = false,
   val relationshipLevel: RelationshipLevel = RelationshipLevel.FRIEND,
   val friendRequestState: FriendRequestState = FriendRequestState.ACCEPTED,
@@ -214,6 +243,7 @@ data class ChatMessage(
   val status: MessageStatus = MessageStatus.READ,
   val isDeletedForEveryone: Boolean = false,
   val isEdited: Boolean = false,
+  val createdAtMillis: Long = System.currentTimeMillis(),
 )
 
 data class LoungeNotification(

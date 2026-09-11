@@ -21,10 +21,17 @@ import com.example.model.RoomRole
 import com.example.model.User
 import com.example.model.VerifyOtpResult
 import com.example.model.VoiceCallSession
+import com.example.data.api.ExternalSmsAuthRepository
+import com.example.data.api.toUser
+import com.example.data.api.SendOtpResult
+import com.example.data.api.VerifyOtpResultDto
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
 import kotlin.random.Random
 
 sealed interface AddContactResult {
@@ -136,6 +143,92 @@ object RealBackendRepository {
   }
 
   /**
+   * Dispatches real cellular SMS OTP via external SMS provider (Twilio Verify) through the secure backend.
+   * Never generates local, mock, or fake OTPs. No SMS secrets in client code.
+   */
+  suspend fun requestExternalSmsOtp(e164PhoneNumber: String): OtpRequestResult {
+    val sendResult = ExternalSmsAuthRepository.sendOtp(e164PhoneNumber)
+    return when (sendResult) {
+      is SendOtpResult.Success -> {
+        OtpRequestResult.CodeSent(
+          verificationId = "ext_sms_${e164PhoneNumber}",
+          message = sendResult.message,
+        )
+      }
+      is SendOtpResult.ProviderNotConfigured -> {
+        OtpRequestResult.ProviderNotConfigured(sendResult.message)
+      }
+      is SendOtpResult.RateLimited -> {
+        OtpRequestResult.RateLimited(sendResult.message, sendResult.cooldownRemaining)
+      }
+      is SendOtpResult.InvalidPhone -> {
+        OtpRequestResult.Error(sendResult.message)
+      }
+      is SendOtpResult.NetworkError -> {
+        OtpRequestResult.Error(sendResult.message)
+      }
+      is SendOtpResult.Failure -> {
+        OtpRequestResult.Error(sendResult.message)
+      }
+    }
+  }
+
+  /**
+   * Verifies user-entered 6-digit SMS OTP against the backend external SMS provider (Twilio Verify).
+   * All verification decisions are authoritative and computed on the backend.
+   */
+  suspend fun verifyExternalSmsOtp(
+    e164PhoneNumber: String,
+    smsCode: String,
+  ): VerifyOtpResult {
+    val resultDto = ExternalSmsAuthRepository.verifyOtp(e164PhoneNumber, smsCode)
+    return when (resultDto) {
+      is VerifyOtpResultDto.Success -> {
+        val cleanPhone = normalizePhone(resultDto.phoneNumber)
+        // Check if existing user in backend database, local registry, or Firestore
+        val existingProfile = resultDto.user
+          ?: getUserByPhone(cleanPhone)
+          ?: FirebaseBackendService.getUserProfile(resultDto.userId)
+
+        if (existingProfile != null && existingProfile.accountState == AccountState.ACTIVE && resultDto.hasProfile) {
+          _registeredAccounts.update { it + (existingProfile.id to existingProfile) }
+          val session = AuthSession(
+            token = resultDto.sessionToken,
+            userId = existingProfile.id,
+            expiresAtMillis = resultDto.expiresAt,
+          )
+          _activeSessions[resultDto.sessionToken] = session
+          VerifyOtpResult.LoginSuccess(user = existingProfile, session = session)
+        } else {
+          VerifyOtpResult.RegistrationVerified(
+            phone = resultDto.phoneNumber,
+            uid = resultDto.userId,
+            sessionToken = resultDto.sessionToken,
+          )
+        }
+      }
+      is VerifyOtpResultDto.InvalidCode -> {
+        VerifyOtpResult.InvalidOtp(resultDto.message)
+      }
+      is VerifyOtpResultDto.Expired -> {
+        VerifyOtpResult.Expired(resultDto.message)
+      }
+      is VerifyOtpResultDto.TooManyAttempts -> {
+        VerifyOtpResult.TooManyAttempts(resultDto.message)
+      }
+      is VerifyOtpResultDto.ProviderNotConfigured -> {
+        VerifyOtpResult.ProviderNotConfigured(resultDto.message)
+      }
+      is VerifyOtpResultDto.NetworkError -> {
+        VerifyOtpResult.Error(resultDto.message)
+      }
+      is VerifyOtpResultDto.Failure -> {
+        VerifyOtpResult.Error(resultDto.message)
+      }
+    }
+  }
+
+  /**
    * Dispatches real cellular SMS OTP via Firebase PhoneAuthProvider.
    * Never generates local or fake OTPs.
    */
@@ -222,8 +315,11 @@ object RealBackendRepository {
     name: String,
     rawPhone: String,
     username: String,
-    avatar: AnimeAvatar,
+    avatar: AnimeAvatar? = null,
+    avatarUrl: String = "",
+    country: String = "United States",
     bio: String = "",
+    sessionToken: String? = null,
   ): CompleteRegistrationResult {
     val trimmedName = name.trim()
     if (trimmedName.length < 2 || trimmedName.length > 50) {
@@ -239,6 +335,43 @@ object RealBackendRepository {
       return CompleteRegistrationResult.Error("Username can only contain letters, numbers, and underscores.")
     }
 
+    val finalAvatarUrl = if (avatarUrl.isNotBlank()) {
+      avatarUrl
+    } else {
+      avatar?.avatarUrl ?: "https://images.unsplash.com/photo-1534528741775-53994a69daeb?w=400"
+    }
+
+    // Call backend API if session token is available
+    if (!sessionToken.isNullOrBlank()) {
+      val saveResult = ExternalSmsAuthRepository.saveProfile(
+        sessionToken = sessionToken,
+        username = formattedUsername,
+        displayName = trimmedName,
+        bio = bio.trim(),
+        country = country,
+        profileImage = finalAvatarUrl,
+      )
+      if (saveResult.isFailure) {
+        return CompleteRegistrationResult.Error(
+          saveResult.exceptionOrNull()?.message ?: "Failed to save profile on backend server."
+        )
+      }
+      val savedUser = saveResult.getOrThrow()
+      _registeredAccounts.update { it + (savedUser.id to savedUser) }
+      _savedPhoneContacts.update { it + (savedUser.id to emptySet()) }
+      _contactsPermissionGranted.update { it + (savedUser.id to true) }
+
+      val session = AuthSession(
+        token = sessionToken,
+        userId = savedUser.id,
+        createdAtMillis = System.currentTimeMillis(),
+        expiresAtMillis = System.currentTimeMillis() + 30L * 24 * 60 * 60 * 1000L,
+      )
+      _activeSessions[sessionToken] = session
+      return CompleteRegistrationResult.Success(user = savedUser, session = session)
+    }
+
+    // Fallback if no backend sessionToken (e.g. Firebase or offline)
     val isTaken = if (FirebaseBackendService.getFirestore() != null) {
       FirebaseBackendService.isUsernameTaken(formattedUsername, uid)
     } else {
@@ -253,9 +386,10 @@ object RealBackendRepository {
       name = trimmedName,
       username = formattedUsername,
       phone = rawPhone.trim(),
+      country = country,
       countryFlag = getCountryFlagForPhone(rawPhone),
-      avatarUrl = avatar.avatarUrl,
-      animeAvatarCategory = avatar.category,
+      avatarUrl = finalAvatarUrl,
+      animeAvatarCategory = avatar?.category ?: "Custom",
       status = "Available to chat",
       isOnline = true,
       lastSeen = "Active now",
@@ -280,25 +414,43 @@ object RealBackendRepository {
     _savedPhoneContacts.update { it + (uid to emptySet()) }
     _contactsPermissionGranted.update { it + (uid to true) }
 
-    val sessionToken = "fb_session_${uid}_${System.currentTimeMillis()}"
+    val sessionTokenGenerated = "session_${uid}_${System.currentTimeMillis()}"
     val session = AuthSession(
-      token = sessionToken,
+      token = sessionTokenGenerated,
       userId = uid,
       createdAtMillis = System.currentTimeMillis(),
       expiresAtMillis = System.currentTimeMillis() + 30L * 24 * 60 * 60 * 1000L,
     )
-    _activeSessions[sessionToken] = session
+    _activeSessions[sessionTokenGenerated] = session
 
     return CompleteRegistrationResult.Success(user = newUser, session = session)
   }
 
   suspend fun validateSession(token: String, userId: String): User? {
+    // 1. Verify with backend server
+    val backendValidation = ExternalSmsAuthRepository.validateSessionDetailed(token)
+    if (backendValidation?.valid == true) {
+      val userFromBackend = backendValidation.user?.toUser()
+        ?: ExternalSmsAuthRepository.getMyProfile(token)
+      if (userFromBackend != null) {
+        _registeredAccounts.update { it + (userFromBackend.id to userFromBackend) }
+        val session = AuthSession(
+          token = token,
+          userId = userFromBackend.id,
+          expiresAtMillis = backendValidation.expiresAt ?: (System.currentTimeMillis() + 30L * 24 * 60 * 60 * 1000),
+        )
+        _activeSessions[token] = session
+        return userFromBackend
+      }
+    }
+
+    // 2. Active in-memory session check
     val session = _activeSessions[token]
     if (session != null && session.userId == userId && System.currentTimeMillis() <= session.expiresAtMillis) {
       val localUser = _registeredAccounts.value[userId]
       if (localUser != null) return localUser
     }
-    // Fetch directly from Firestore
+    // 3. Fetch directly from Firestore
     val firestoreUser = FirebaseBackendService.getUserProfile(userId)
     if (firestoreUser != null) {
       _registeredAccounts.update { it + (userId to firestoreUser) }
@@ -310,6 +462,9 @@ object RealBackendRepository {
   fun terminateSession(token: String?, userId: String?) {
     if (token != null) {
       _activeSessions.remove(token)
+      kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.IO).launch {
+        ExternalSmsAuthRepository.logout(token)
+      }
     }
     if (userId != null) {
       val iterator = _activeSessions.entries.iterator()
@@ -327,7 +482,67 @@ object RealBackendRepository {
     _registeredAccounts.update { it + (user.id to user) }
   }
 
-  // Update user profile details
+  // Update user profile details via real backend API
+  suspend fun updateUserProfileReal(
+    userId: String,
+    sessionToken: String?,
+    displayName: String,
+    username: String,
+    bio: String,
+    country: String,
+    avatarUrl: String,
+  ): Result<User> {
+    if (!sessionToken.isNullOrBlank()) {
+      val result = ExternalSmsAuthRepository.updateProfile(
+        sessionToken = sessionToken,
+        username = username,
+        displayName = displayName,
+        bio = bio,
+        country = country,
+        profileImage = avatarUrl,
+      )
+      if (result.isSuccess) {
+        val updatedUser = result.getOrThrow()
+        _registeredAccounts.update { it + (userId to updatedUser) }
+        return Result.success(updatedUser)
+      } else {
+        return result
+      }
+    }
+
+    // Local fallback
+    var updated: User? = null
+    _registeredAccounts.update { accounts ->
+      val user = accounts[userId] ?: return@update accounts
+      updated = user.copy(
+        name = displayName.trim(),
+        username = if (username.startsWith("@")) username.trim() else "@${username.trim()}",
+        bio = bio.trim(),
+        country = country,
+        avatarUrl = avatarUrl,
+        updatedAt = System.currentTimeMillis(),
+      )
+      accounts + (userId to updated!!)
+    }
+    return if (updated != null) Result.success(updated!!) else Result.failure(Exception("User not found."))
+  }
+
+  // Search registered users
+  suspend fun searchRegisteredUsers(query: String, sessionToken: String?): List<User> {
+    if (!sessionToken.isNullOrBlank()) {
+      val remoteResults = ExternalSmsAuthRepository.searchUsers(sessionToken, query)
+      if (remoteResults.isNotEmpty()) {
+        return remoteResults
+      }
+    }
+    val clean = query.trim().lowercase().removePrefix("@")
+    return _registeredAccounts.value.values.filter { user ->
+      user.name.lowercase().contains(clean) ||
+        user.username.lowercase().removePrefix("@").contains(clean)
+    }
+  }
+
+  // Legacy/local update user profile details
   fun updateUserProfile(
     userId: String,
     username: String,
@@ -376,6 +591,14 @@ object RealBackendRepository {
     val blockedB = _blockedUsers.value[userIdB] ?: emptySet()
     if (userIdB in blockedA || userIdA in blockedB) return false
 
+    // 1. Accepted friends can chat
+    val pair1 = Pair(userIdA, userIdB)
+    val pair2 = Pair(userIdB, userIdA)
+    if (_friendships.value.containsKey(pair1) || _friendships.value.containsKey(pair2)) {
+      return true
+    }
+
+    // 2. Mutual contacts check
     val userA = _registeredAccounts.value[userIdA] ?: return false
     val userB = _registeredAccounts.value[userIdB] ?: return false
 
@@ -550,15 +773,45 @@ object RealBackendRepository {
     return senderIds.mapNotNull { accounts[it] }
   }
 
+  // Get pending friend requests sent by a given user (recipient user IDs)
+  fun getSentPendingRequestsFor(userId: String): List<String> {
+    return _friendRequests.value.filter { it.value.contains(userId) }.keys.toList()
+  }
+
   // Send friend request
   fun sendFriendRequest(fromUserId: String, toUserId: String): Pair<Boolean, String> {
+    if (fromUserId == toUserId) {
+      return Pair(false, "You cannot send a friend request to yourself.")
+    }
+    val sender = _registeredAccounts.value[fromUserId]
+      ?: return Pair(false, "Authentication required.")
     val target = _registeredAccounts.value[toUserId]
       ?: return Pair(false, "No account found for this user.")
 
-    // Check if target has blocked sender
+    // Check if target has blocked sender or sender blocked target
+    val senderBlocked = _blockedUsers.value[fromUserId] ?: emptySet()
     val targetBlocked = _blockedUsers.value[toUserId] ?: emptySet()
-    if (fromUserId in targetBlocked) {
+    if (fromUserId in targetBlocked || toUserId in senderBlocked) {
       return Pair(false, "Unable to send friend request.")
+    }
+
+    // Check if already friends
+    val pair = if (fromUserId < toUserId) Pair(fromUserId, toUserId) else Pair(toUserId, fromUserId)
+    if (_friendships.value.containsKey(pair)) {
+      return Pair(false, "You are already friends with ${target.name}.")
+    }
+
+    // Check if already sent
+    val targetRequests = _friendRequests.value[toUserId] ?: emptySet()
+    if (targetRequests.contains(fromUserId)) {
+      return Pair(false, "Friend request already sent to ${target.name}.")
+    }
+
+    // If reverse request already exists, auto-accept!
+    val senderRequests = _friendRequests.value[fromUserId] ?: emptySet()
+    if (senderRequests.contains(toUserId)) {
+      acceptFriendRequest(fromUserId, toUserId)
+      return Pair(true, "Accepted pending request from ${target.name}! You are now friends. 🌿")
     }
 
     // Check target's privacy settings
@@ -571,6 +824,19 @@ object RealBackendRepository {
       map + (toUserId to (existing + fromUserId))
     }
     return Pair(true, "Friend request sent to ${target.name}!")
+  }
+
+  // Cancel outgoing friend request
+  fun cancelSentFriendRequest(senderUserId: String, recipientUserId: String): Pair<Boolean, String> {
+    val existing = _friendRequests.value[recipientUserId] ?: emptySet()
+    if (!existing.contains(senderUserId)) {
+      return Pair(false, "No pending request found.")
+    }
+    _friendRequests.update { map ->
+      val set = map[recipientUserId] ?: emptySet()
+      map + (recipientUserId to (set - senderUserId))
+    }
+    return Pair(true, "Friend request cancelled.")
   }
 
   // Accept friend request
@@ -608,6 +874,8 @@ object RealBackendRepository {
   fun blockUser(currentUserId: String, targetUserId: String) {
     removeFriend(currentUserId, targetUserId)
     declineFriendRequest(currentUserId, targetUserId)
+    cancelSentFriendRequest(currentUserId, targetUserId)
+    cancelSentFriendRequest(targetUserId, currentUserId)
     _blockedUsers.update { map ->
       val existing = map[currentUserId] ?: emptySet()
       map + (currentUserId to (existing + targetUserId))
@@ -629,10 +897,59 @@ object RealBackendRepository {
     return blockedIds.mapNotNull { accounts[it] }
   }
 
-  // Update relationship level
-  fun updateRelationship(userIdA: String, userIdB: String, level: RelationshipLevel) {
+  // Check if target user is blocked by user A
+  fun isBlocked(userIdA: String, userIdB: String): Boolean {
+    val blockedIds = _blockedUsers.value[userIdA] ?: emptySet()
+    return blockedIds.contains(userIdB)
+  }
+
+  // Update relationship level with server-side Bestie limit (Max 5)
+  fun updateRelationship(userIdA: String, userIdB: String, level: RelationshipLevel): Pair<Boolean, String> {
     val pair = if (userIdA < userIdB) Pair(userIdA, userIdB) else Pair(userIdB, userIdA)
+    val currentLevel = _friendships.value[pair]
+      ?: return Pair(false, "You must be friends before modifying relationship status.")
+
+    if (level == RelationshipLevel.BESTIE) {
+      // Check existing bestie count for userIdA
+      val existingBesties = getFriendsFor(userIdA).count { it.relationshipLevel == RelationshipLevel.BESTIE && it.id != userIdB }
+      if (existingBesties >= 5) {
+        return Pair(false, "Bestie limit reached.")
+      }
+    }
+
     _friendships.update { it + (pair to level) }
+    val msg = when (level) {
+      RelationshipLevel.BESTIE -> "Promoted to Bestie ⭐ 💚"
+      RelationshipLevel.CLOSE_FRIEND -> "Added to Close Friends 💚"
+      RelationshipLevel.FRIEND -> "Set as Friend"
+    }
+    return Pair(true, msg)
+  }
+
+  // Get relationship state between two users
+  fun getRelationshipState(currentUserId: String, otherUserId: String): String {
+    if (currentUserId == otherUserId) return "SELF"
+    val blockedByMe = (_blockedUsers.value[currentUserId] ?: emptySet()).contains(otherUserId)
+    val blockedByThem = (_blockedUsers.value[otherUserId] ?: emptySet()).contains(currentUserId)
+    if (blockedByMe || blockedByThem) return "BLOCKED"
+
+    val pair = if (currentUserId < otherUserId) Pair(currentUserId, otherUserId) else Pair(otherUserId, currentUserId)
+    val friendshipLevel = _friendships.value[pair]
+    if (friendshipLevel != null) {
+      return when (friendshipLevel) {
+        RelationshipLevel.BESTIE -> "BESTIE"
+        RelationshipLevel.CLOSE_FRIEND -> "CLOSE_FRIEND"
+        RelationshipLevel.FRIEND -> "FRIENDS"
+      }
+    }
+
+    val incoming = (_friendRequests.value[currentUserId] ?: emptySet()).contains(otherUserId)
+    if (incoming) return "REQUEST_RECEIVED"
+
+    val outgoing = (_friendRequests.value[otherUserId] ?: emptySet()).contains(currentUserId)
+    if (outgoing) return "REQUEST_SENT"
+
+    return "NONE"
   }
 
   // --- Real-time Chat & Messages ---

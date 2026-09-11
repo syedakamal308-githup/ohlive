@@ -12,6 +12,8 @@ import com.example.data.FirebaseBackendService
 import com.example.data.RealBackendRepository
 import com.example.data.SampleData
 import com.example.data.SessionManager
+import com.example.data.api.ExternalSmsAuthRepository
+import kotlinx.coroutines.isActive
 import com.example.model.AccountState
 import com.example.model.AnimeAvatar
 import com.example.model.AuthSession
@@ -32,6 +34,15 @@ import com.example.model.ReportReason
 import com.example.model.Room
 import com.example.model.User
 import com.example.model.VoiceCallSession
+import com.example.model.ChatConversation
+import com.example.model.ActiveCallSession
+import com.example.model.CallHistoryItem
+import com.example.model.CallSessionStatus
+import com.example.model.CallType
+import com.example.data.ChatRepository
+import com.example.data.CallRepository
+import com.example.data.NotificationService
+import com.google.firebase.firestore.ListenerRegistration
 import com.example.ui.components.OliveTab
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -51,7 +62,8 @@ data class OliveUiState(
   val activeGameType: GameType? = null,
   val onlineUsers: List<User> = emptyList(),
   val besties: List<User> = emptyList(),
-  val friends: List<User> = emptyList(), // Eligible mutual contacts
+  val closeFriends: List<User> = emptyList(),
+  val friends: List<User> = emptyList(), // Eligible mutual contacts & friends
   val pendingContacts: List<User> = emptyList(), // Saved contacts awaiting mutual confirmation
   val onOliveContacts: List<OliveMatchedContact> = emptyList(),
   val inviteContacts: List<DeviceContact> = emptyList(),
@@ -62,6 +74,9 @@ data class OliveUiState(
   val addContactPhoneInput: String = "",
   val addContactFeedback: String? = null,
   val pendingRequests: List<User> = emptyList(),
+  val sentPendingRequests: List<User> = emptyList(),
+  val selectedFriendFilter: String = "ALL", // "ALL", "CLOSE_FRIEND", "BESTIE"
+  val friendSearchQuery: String = "",
   val blockedUsers: List<User> = emptyList(),
   val rooms: List<Room> = emptyList(),
   val chats: Map<String, List<ChatMessage>> = emptyMap(),
@@ -106,11 +121,36 @@ data class OliveUiState(
   val gameTargetUser: User? = null,
   // Invite Friends (PRD Section 5)
   val isInviteFriendsDialogOpen: Boolean = false,
+  // User Search (Part 2 PRD Section 9)
+  val userSearchResults: List<User> = emptyList(),
+  val isUserSearching: Boolean = false,
+  val userSearchQuery: String = "",
+  val isUserSearchDialogOpen: Boolean = false,
+  // Real-Time Chat (PRD Part 5)
+  val chatConversations: List<ChatConversation> = emptyList(),
+  val isOtherUserTyping: Boolean = false,
+  // Real Voice & Video Calling (PRD Part 6)
+  val activeCallSession: ActiveCallSession? = null,
+  val incomingCallSession: ActiveCallSession? = null,
+  val callHistory: List<CallHistoryItem> = emptyList(),
+  val isCallHistoryOpen: Boolean = false,
 )
 
 class OliveViewModel : ViewModel() {
   private val _uiState = MutableStateFlow(OliveUiState())
   val uiState: StateFlow<OliveUiState> = _uiState.asStateFlow()
+
+  // Real-time Firestore Chat listeners (PRD Part 5)
+  private var activeChatMessagesListener: ListenerRegistration? = null
+  private var conversationsListener: ListenerRegistration? = null
+
+  // Real-time Firestore Calling listeners (PRD Part 6)
+  private var incomingCallsListener: ListenerRegistration? = null
+  private var activeCallListener: ListenerRegistration? = null
+  private var callHistoryListener: ListenerRegistration? = null
+
+  // Rate-limiting timestamp for contact discovery (PRD Sec 17)
+  private var lastContactDiscoveryTime = 0L
 
   init {
     // Observe backend registered accounts
@@ -133,6 +173,19 @@ class OliveViewModel : ViewModel() {
   }
 
   private var sessionManager: SessionManager? = null
+  private var heartbeatJob: Job? = null
+
+  fun getSessionToken(): String? = sessionManager?.getStoredToken()
+
+  private fun startHeartbeat(token: String) {
+    heartbeatJob?.cancel()
+    heartbeatJob = viewModelScope.launch {
+      while (isActive) {
+        ExternalSmsAuthRepository.sendHeartbeat(token)
+        delay(45_000L)
+      }
+    }
+  }
 
   fun initializeSession(manager: SessionManager) {
     sessionManager = manager
@@ -153,6 +206,7 @@ class OliveViewModel : ViewModel() {
               currentTab = OliveTab.CHATS,
             )
           }
+          startHeartbeat(session.token)
           refreshUserData(firestoreProfile.id)
           return@launch
         }
@@ -171,6 +225,7 @@ class OliveViewModel : ViewModel() {
                 currentTab = OliveTab.CHATS,
               )
             }
+            startHeartbeat(token)
             refreshUserData(user.id)
             return@launch
           }
@@ -185,6 +240,7 @@ class OliveViewModel : ViewModel() {
   fun handleLoginSuccess(user: User, session: AuthSession? = null) {
     if (session != null) {
       sessionManager?.saveSession(session.token, session.userId, session.expiresAtMillis)
+      startHeartbeat(session.token)
     }
     _uiState.update {
       it.copy(
@@ -198,6 +254,7 @@ class OliveViewModel : ViewModel() {
   }
 
   fun logout() {
+    heartbeatJob?.cancel()
     val currentUserId = _uiState.value.currentUser.id
     val currentToken = sessionManager?.getStoredToken()
     RealBackendRepository.terminateSession(currentToken, currentUserId)
@@ -242,32 +299,86 @@ class OliveViewModel : ViewModel() {
 
   // Refresh user data from authoritative backend
   fun refreshUserData(userId: String) {
+    val directFriends = RealBackendRepository.getFriendsFor(userId)
     val mutualContacts = RealBackendRepository.getEligibleContactsFor(userId)
+    val allFriends = (directFriends + mutualContacts).distinctBy { it.id }
+    val closeFriends = allFriends.filter { it.relationshipLevel == RelationshipLevel.CLOSE_FRIEND }
+    val besties = allFriends.filter { it.relationshipLevel == RelationshipLevel.BESTIE }
     val pendingContacts = RealBackendRepository.getPendingMutualContactsFor(userId)
-    val besties = mutualContacts.filter { it.relationshipLevel == RelationshipLevel.BESTIE }
-    val requests = RealBackendRepository.getPendingRequestsFor(userId)
+    val incomingRequests = RealBackendRepository.getPendingRequestsFor(userId)
+    val sentRequestIds = RealBackendRepository.getSentPendingRequestsFor(userId)
+    val accounts = RealBackendRepository.registeredAccounts.value
+    val sentRequests = sentRequestIds.mapNotNull { accounts[it] }
     val blocked = RealBackendRepository.getBlockedUsers(userId)
     val rooms = RealBackendRepository.getRoomsForUser(userId)
     val permissionGranted = RealBackendRepository.isContactsPermissionGranted(userId)
 
-    // Load conversations only for authorized mutual contacts
+    // Load conversations for authorized friends and mutual contacts
     val chatsMap = mutableMapOf<String, List<ChatMessage>>()
-    mutualContacts.forEach { contact ->
+    allFriends.forEach { contact ->
       chatsMap[contact.id] = RealBackendRepository.getMessagesForConversation(userId, contact.id)
     }
 
+    // Build initial conversations list from friends and existing messages (PRD Section 15)
+    val initialConversations = allFriends.map { friend ->
+      val thread = chatsMap[friend.id] ?: emptyList()
+      val lastMsg = thread.lastOrNull()
+      val lastText = when (lastMsg?.messageType) {
+        MessageType.IMAGE -> "📷 Photo"
+        MessageType.GIF -> "👾 GIF"
+        MessageType.GAME_INVITE -> "🎮 Game Invite"
+        else -> lastMsg?.text ?: ""
+      }
+      ChatConversation(
+        chatId = ChatRepository.getChatId(userId, friend.id),
+        participantIds = listOf(userId, friend.id),
+        otherUser = friend,
+        lastMessage = lastMsg,
+        lastMessageText = lastText,
+        lastMessageTimestamp = lastMsg?.createdAtMillis ?: System.currentTimeMillis(),
+        formattedTime = lastMsg?.timestamp ?: "",
+        unreadCount = 0,
+      )
+    }.sortedByDescending { it.lastMessageTimestamp }
+
     _uiState.update { state ->
       state.copy(
-        friends = mutualContacts,
-        pendingContacts = pendingContacts,
+        friends = allFriends,
+        closeFriends = closeFriends,
         besties = besties,
-        pendingRequests = requests,
+        pendingContacts = pendingContacts,
+        pendingRequests = incomingRequests,
+        sentPendingRequests = sentRequests,
         blockedUsers = blocked,
         rooms = rooms,
         chats = chatsMap,
-        onlineUsers = mutualContacts.filter { it.isOnline },
+        chatConversations = if (state.chatConversations.isEmpty()) initialConversations else state.chatConversations,
+        onlineUsers = allFriends.filter { it.isOnline },
         isContactsPermissionGranted = permissionGranted,
       )
+    }
+
+    // Attach real-time listener for conversations (PRD Section 15)
+    conversationsListener?.remove()
+    conversationsListener = ChatRepository.listenToConversations(userId) { remoteConvos ->
+      if (remoteConvos.isNotEmpty()) {
+        _uiState.update { it.copy(chatConversations = remoteConvos) }
+      }
+    }
+
+    // Attach real-time listener for incoming calls (PRD Part 6 Section 4)
+    incomingCallsListener?.remove()
+    incomingCallsListener = CallRepository.listenForIncomingCalls(userId) { incomingSession ->
+      // Don't override if already inside an active call
+      if (_uiState.value.activeCallSession == null) {
+        _uiState.update { it.copy(incomingCallSession = incomingSession) }
+      }
+    }
+
+    // Attach real-time listener for call history (PRD Part 6 Section 9)
+    callHistoryListener?.remove()
+    callHistoryListener = CallRepository.listenToCallHistory(userId) { history ->
+      _uiState.update { it.copy(callHistory = history) }
     }
   }
 
@@ -452,8 +563,8 @@ class OliveViewModel : ViewModel() {
     }
   }
 
-  // --- Real Contact Discovery & Matching (PRD Phase 2) ---
-  fun discoverContacts(context: Context) {
+  // --- Real Contact Discovery & Matching (PRD Phase 2 & Part 3) ---
+  fun discoverContacts(context: Context, isManualRefresh: Boolean = false) {
     val currentUser = _uiState.value.currentUser
     if (currentUser.id.isBlank()) return
 
@@ -467,6 +578,14 @@ class OliveViewModel : ViewModel() {
     if (!hasPermission) {
       return
     }
+
+    // Rate limiting (Sec 17): Prevent rapid spamming
+    val now = System.currentTimeMillis()
+    if (isManualRefresh && now - lastContactDiscoveryTime < 3000L) {
+      _uiState.update { it.copy(snackbarMessage = "Too many requests. Please try again later.") }
+      return
+    }
+    lastContactDiscoveryTime = now
 
     viewModelScope.launch {
       _uiState.update { it.copy(isDiscoveringContacts = true, contactsDiscoveryError = null) }
@@ -493,6 +612,7 @@ class OliveViewModel : ViewModel() {
               pendingRequests = incomingRequests,
               isDiscoveringContacts = false,
               contactsDiscoveryError = null,
+              snackbarMessage = if (isManualRefresh) "Contacts refreshed successfully 🌿" else state.snackbarMessage,
             )
           }
         },
@@ -509,19 +629,33 @@ class OliveViewModel : ViewModel() {
   }
 
   fun inviteContact(context: Context, contact: DeviceContact) {
-    val launched = ContactsManager.openNativeInviteShare(context, contact)
+    val currentUserId = _uiState.value.currentUser.id
+    val (launched, record) = ContactsManager.openNativeInviteShare(context, contact, currentUserId)
     if (launched) {
-      _uiState.update { it.copy(snackbarMessage = "Opened invite for ${contact.displayName} 🌿") }
+      _uiState.update { it.copy(snackbarMessage = "Invitation created for ${contact.displayName} 🌿") }
     } else {
       _uiState.update { it.copy(snackbarMessage = "Could not launch sharing app on this device.") }
     }
   }
 
-  // --- Real Friends Management via Firestore ---
+  // --- Real Friends Management via Firestore & Authoritative Backend (PRD Part 3) ---
   fun sendFriendRequestToUser(targetUser: User, context: Context? = null) {
     val currentUserId = _uiState.value.currentUser.id
+    if (currentUserId.isBlank()) return
+
+    // Optimistic UI update so button immediately shows "Request Sent"
+    _uiState.update { state ->
+      val updatedOnOlive = state.onOliveContacts.map { item ->
+        if (item.oliveUser.id == targetUser.id) {
+          item.copy(relationshipStatus = ContactRelationshipStatus.REQUEST_SENT)
+        } else item
+      }
+      state.copy(onOliveContacts = updatedOnOlive)
+    }
+
     viewModelScope.launch {
-      // 1. Send via real Firestore
+      // Send via real Firestore & RealBackendRepository
+      RealBackendRepository.sendFriendRequest(currentUserId, targetUser.id)
       val result = FirebaseBackendService.sendFriendRequest(currentUserId, targetUser.id)
       result.fold(
         onSuccess = {
@@ -581,6 +715,20 @@ class OliveViewModel : ViewModel() {
     }
   }
 
+  fun cancelSentFriendRequest(user: User, context: Context? = null) {
+    val currentUserId = _uiState.value.currentUser.id
+    val (success, message) = RealBackendRepository.cancelSentFriendRequest(currentUserId, user.id)
+    _uiState.update { it.copy(snackbarMessage = message) }
+    viewModelScope.launch {
+      FirebaseBackendService.cancelSentFriendRequest(currentUserId, user.id)
+      if (context != null) {
+        discoverContacts(context)
+      } else {
+        refreshUserData(currentUserId)
+      }
+    }
+  }
+
   fun removeFriend(user: User, context: Context? = null) {
     val currentUserId = _uiState.value.currentUser.id
     viewModelScope.launch {
@@ -604,13 +752,26 @@ class OliveViewModel : ViewModel() {
 
   fun updateRelationshipLevel(user: User, level: RelationshipLevel) {
     val currentUserId = _uiState.value.currentUser.id
-    RealBackendRepository.updateRelationship(currentUserId, user.id, level)
-    _uiState.update { it.copy(snackbarMessage = "Updated ${user.name} relationship to ${level.label}") }
-    refreshUserData(currentUserId)
+    val (success, message) = RealBackendRepository.updateRelationship(currentUserId, user.id, level)
+    _uiState.update { it.copy(snackbarMessage = message) }
+    if (success) {
+      viewModelScope.launch {
+        FirebaseBackendService.updateRelationshipLevel(currentUserId, user.id, level.name)
+      }
+      refreshUserData(currentUserId)
+    }
   }
 
   fun blockUser(user: User, context: Context? = null) {
     val currentUserId = _uiState.value.currentUser.id
+    // If inside a call with this user, immediately terminate call
+    if (_uiState.value.activeCallSession?.remoteUser?.id == user.id) {
+      endActiveCall(0)
+    }
+    if (_uiState.value.incomingCallSession?.remoteUser?.id == user.id) {
+      rejectIncomingCall()
+    }
+
     viewModelScope.launch {
       val result = FirebaseBackendService.blockUser(currentUserId, user.id)
       result.fold(
@@ -633,7 +794,7 @@ class OliveViewModel : ViewModel() {
   fun unblockUser(user: User, context: Context? = null) {
     val currentUserId = _uiState.value.currentUser.id
     viewModelScope.launch {
-      val result = FirebaseBackendService.removeFriend(currentUserId, user.id)
+      val result = FirebaseBackendService.unblockUser(currentUserId, user.id)
       result.fold(
         onSuccess = {
           RealBackendRepository.unblockUser(currentUserId, user.id)
@@ -649,6 +810,19 @@ class OliveViewModel : ViewModel() {
         }
       )
     }
+  }
+
+  fun setFriendFilter(filter: String) {
+    _uiState.update { it.copy(selectedFriendFilter = filter) }
+  }
+
+  fun setFriendSearchQuery(query: String) {
+    _uiState.update { it.copy(friendSearchQuery = query) }
+  }
+
+  fun getRelationshipState(user: User): String {
+    val currentUserId = _uiState.value.currentUser.id
+    return RealBackendRepository.getRelationshipState(currentUserId, user.id)
   }
 
   // --- Rooms & Authoritative PIN Codes ---
@@ -969,6 +1143,122 @@ class OliveViewModel : ViewModel() {
     refreshConversation(friend.id)
   }
 
+  // --- PRD Part 6: Real Voice & Video Calling ---
+  fun startCall(targetUser: User, type: CallType) {
+    val currentUser = _uiState.value.currentUser
+    val (canCall, reason) = CallRepository.canCall(currentUser.id, targetUser.id)
+    if (!canCall) {
+      _uiState.update { it.copy(snackbarMessage = reason) }
+      return
+    }
+
+    viewModelScope.launch {
+      val result = CallRepository.initiateCall(currentUser, targetUser, type)
+      result.fold(
+        onSuccess = { session ->
+          _uiState.update { it.copy(activeCallSession = session) }
+
+          // Listen to call session status updates
+          activeCallListener?.remove()
+          activeCallListener = CallRepository.listenToCallSession(session.callId) { newStatus, startedAt, endedAt, duration ->
+            _uiState.update { state ->
+              val current = state.activeCallSession ?: return@update state
+              if (newStatus == CallSessionStatus.ENDED || newStatus == CallSessionStatus.REJECTED || newStatus == CallSessionStatus.CANCELLED) {
+                state.copy(activeCallSession = null, snackbarMessage = newStatus.label)
+              } else {
+                state.copy(
+                  activeCallSession = current.copy(
+                    status = newStatus,
+                    startedAt = startedAt ?: current.startedAt,
+                    endedAt = endedAt ?: current.endedAt,
+                    durationSeconds = if (duration > 0) duration else current.durationSeconds,
+                  )
+                )
+              }
+            }
+          }
+        },
+        onFailure = { error ->
+          _uiState.update { it.copy(snackbarMessage = error.message ?: "Failed to initiate call") }
+        }
+      )
+    }
+  }
+
+  fun acceptIncomingCall() {
+    val session = _uiState.value.incomingCallSession ?: return
+    viewModelScope.launch {
+      CallRepository.acceptCall(session.callId)
+      val connectedSession = session.copy(
+        status = CallSessionStatus.CONNECTED,
+        startedAt = System.currentTimeMillis(),
+      )
+      _uiState.update {
+        it.copy(
+          incomingCallSession = null,
+          activeCallSession = connectedSession,
+        )
+      }
+
+      // Listen to ongoing call
+      activeCallListener?.remove()
+      activeCallListener = CallRepository.listenToCallSession(session.callId) { newStatus, startedAt, endedAt, duration ->
+        _uiState.update { state ->
+          val current = state.activeCallSession ?: return@update state
+          if (newStatus == CallSessionStatus.ENDED || newStatus == CallSessionStatus.REJECTED || newStatus == CallSessionStatus.CANCELLED) {
+            state.copy(activeCallSession = null, snackbarMessage = newStatus.label)
+          } else {
+            state.copy(
+              activeCallSession = current.copy(
+                status = newStatus,
+                startedAt = startedAt ?: current.startedAt,
+                endedAt = endedAt ?: current.endedAt,
+                durationSeconds = if (duration > 0) duration else current.durationSeconds,
+              )
+            )
+          }
+        }
+      }
+    }
+  }
+
+  fun rejectIncomingCall() {
+    val session = _uiState.value.incomingCallSession ?: return
+    viewModelScope.launch {
+      CallRepository.rejectCall(session)
+      _uiState.update { it.copy(incomingCallSession = null) }
+    }
+  }
+
+  fun cancelOutgoingCall() {
+    val session = _uiState.value.activeCallSession ?: return
+    activeCallListener?.remove()
+    activeCallListener = null
+    viewModelScope.launch {
+      CallRepository.cancelCall(session)
+      _uiState.update { it.copy(activeCallSession = null) }
+    }
+  }
+
+  fun endActiveCall(durationSec: Int) {
+    val session = _uiState.value.activeCallSession ?: return
+    activeCallListener?.remove()
+    activeCallListener = null
+    viewModelScope.launch {
+      CallRepository.endCall(session, durationSec)
+      _uiState.update { it.copy(activeCallSession = null) }
+      refreshUserData(session.callerId)
+    }
+  }
+
+  fun openCallHistory() {
+    _uiState.update { it.copy(isCallHistoryOpen = true) }
+  }
+
+  fun closeCallHistory() {
+    _uiState.update { it.copy(isCallHistoryOpen = false) }
+  }
+
   // --- Reports & Moderation ---
   fun openReportDialog(targetUser: User?, messageId: String?) {
     _uiState.update {
@@ -1071,6 +1361,63 @@ class OliveViewModel : ViewModel() {
         currentUser = updated,
         snackbarMessage = "Profile updated successfully! ✨",
       )
+    }
+  }
+
+  fun updateUserProfileReal(
+    displayName: String,
+    username: String,
+    bio: String,
+    country: String,
+    avatarUrl: String,
+    onResult: (Result<User>) -> Unit = {},
+  ) {
+    val current = _uiState.value.currentUser
+    val token = sessionManager?.getStoredToken()
+    viewModelScope.launch {
+      val result = RealBackendRepository.updateUserProfileReal(
+        userId = current.id,
+        sessionToken = token,
+        displayName = displayName,
+        username = username,
+        bio = bio,
+        country = country,
+        avatarUrl = avatarUrl,
+      )
+      if (result.isSuccess) {
+        val updatedUser = result.getOrThrow()
+        _uiState.update { state ->
+          state.copy(
+            currentUser = updatedUser,
+            snackbarMessage = "Profile updated successfully! ✨",
+          )
+        }
+      }
+      onResult(result)
+    }
+  }
+
+  // --- Real User Search (Part 2 PRD Section 9) ---
+  fun setUserSearchDialogOpen(isOpen: Boolean) {
+    _uiState.update {
+      it.copy(
+        isUserSearchDialogOpen = isOpen,
+        userSearchQuery = if (!isOpen) "" else it.userSearchQuery,
+        userSearchResults = if (!isOpen) emptyList() else it.userSearchResults,
+      )
+    }
+  }
+
+  fun searchUsers(query: String) {
+    _uiState.update { it.copy(userSearchQuery = query, isUserSearching = query.isNotBlank()) }
+    if (query.isBlank()) {
+      _uiState.update { it.copy(userSearchResults = emptyList(), isUserSearching = false) }
+      return
+    }
+    viewModelScope.launch {
+      val token = sessionManager?.getStoredToken()
+      val results = RealBackendRepository.searchRegisteredUsers(query, token)
+      _uiState.update { it.copy(userSearchResults = results, isUserSearching = false) }
     }
   }
 

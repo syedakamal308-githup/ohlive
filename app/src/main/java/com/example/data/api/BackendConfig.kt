@@ -1,0 +1,84 @@
+package com.example.data.api
+
+import android.util.Log
+import com.example.BuildConfig
+
+/**
+ * Authoritative Centralized API Base URL Configuration for OLIVE.
+ *
+ * Requirements:
+ * - Android Studio Emulator development default: http://10.0.2.2:5001/api/
+ * - Easily configurable for physical Android phone testing (e.g. host LAN IP or adb reverse)
+ * - Production builds MUST use an HTTPS backend URL and NEVER allow 127.0.0.1, localhost, or 10.0.2.2.
+ */
+object BackendConfig {
+
+  private const val TAG = "BackendConfig"
+
+  // Standard loopback IP for Android Studio Emulator mapping to host computer
+  const val EMULATOR_BASE_URL = "http://10.0.2.2:5001/api/"
+
+  // Production backend URL (Strictly HTTPS, never 127.0.0.1, localhost, or 10.0.2.2)
+  const val DEFAULT_PRODUCTION_BASE_URL = "https://api.oliveapp.live/api/"
+
+  /**
+   * For physical Android phone testing on the same Wi-Fi network:
+   * Set this to your development machine's local IP address,
+   * e.g., "http://192.168.1.50:5001/api/"
+   * Alternatively, run `adb reverse tcp:5001 tcp:5001` or call `setBaseUrl(...)`.
+   */
+  @Volatile
+  var PHYSICAL_DEVICE_HOST: String? = null
+
+  @Volatile
+  private var activeBaseUrl: String = resolveInitialBaseUrl()
+
+  private fun resolveInitialBaseUrl(): String {
+    // Release / production builds MUST use HTTPS production URL
+    if (!BuildConfig.DEBUG) {
+      return DEFAULT_PRODUCTION_BASE_URL
+    }
+
+    // In debug builds, prefer physical device host if specified, otherwise emulator default
+    PHYSICAL_DEVICE_HOST?.let { host ->
+      if (host.isNotBlank()) return normalizeUrl(host)
+    }
+
+    return EMULATOR_BASE_URL
+  }
+
+  /**
+   * Returns the single authoritative API base URL to be used by all network services.
+   */
+  fun getBaseUrl(): String = activeBaseUrl
+
+  /**
+   * Updates the API base URL at runtime.
+   * If running in production (Release build), rejects localhost / 127.0.0.1 / 10.0.2.2 / non-HTTPS.
+   */
+  fun setBaseUrl(newUrl: String) {
+    val clean = normalizeUrl(newUrl)
+    if (!BuildConfig.DEBUG && isDisallowedProductionUrl(clean)) {
+      Log.e(TAG, "Security rule enforced: Disallowed URL '$clean' rejected in production. Must use HTTPS external server.")
+      return
+    }
+    activeBaseUrl = clean
+    Log.i(TAG, "API base URL updated to: $activeBaseUrl")
+  }
+
+  /**
+   * Validates if a URL contains forbidden local/emulator loopbacks for production.
+   */
+  fun isDisallowedProductionUrl(url: String): Boolean {
+    val lower = url.lowercase()
+    return lower.contains("127.0.0.1") ||
+      lower.contains("localhost") ||
+      lower.contains("10.0.2.2") ||
+      !lower.startsWith("https://")
+  }
+
+  fun normalizeUrl(url: String): String {
+    val trimmed = url.trim()
+    return if (trimmed.endsWith("/")) trimmed else "$trimmed/"
+  }
+}

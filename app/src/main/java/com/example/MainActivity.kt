@@ -23,6 +23,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.data.SessionManager
 import com.example.model.GameType
 import com.example.model.MessageType
+import com.example.model.CallType
 import com.example.ui.OliveUiState
 import com.example.ui.OliveViewModel
 import com.example.ui.components.AnimeAvatarGalleryDialog
@@ -41,11 +42,14 @@ import com.example.ui.components.OliveTopAppBar
 import com.example.ui.components.QrScannerDialog
 import com.example.ui.components.RoomQrCodeDialog
 import com.example.ui.components.UserDetailDialog
+import com.example.ui.components.UserSearchDialog
 import com.example.ui.components.VoiceCallOverlay
+import com.example.ui.screens.CallHistoryDialog
 import com.example.ui.screens.ChatScreen
 import com.example.ui.screens.ConversationDetailView
 import com.example.ui.screens.FriendsScreen
 import com.example.ui.screens.GamesScreen
+import com.example.ui.screens.IncomingCallScreen
 import com.example.ui.screens.LiveRoomScreen
 import com.example.ui.screens.LoginAndAuthScreen
 import com.example.ui.screens.PlayableChessGame
@@ -53,6 +57,8 @@ import com.example.ui.screens.PlayableLudoGame
 import com.example.ui.screens.PlayableSnakeGame
 import com.example.ui.screens.ProfileScreen
 import com.example.ui.screens.RoomsScreen
+import com.example.ui.screens.VideoCallScreen
+import com.example.ui.screens.VoiceCallScreen
 import com.example.ui.theme.MyApplicationTheme
 import com.example.ui.theme.NaturalBackground
 
@@ -156,6 +162,8 @@ fun OliveApp(
       onReactToMessage = { messageId, emoji ->
         viewModel.reactToMessage(user.id, messageId, emoji)
       },
+      onVoiceCallClick = { viewModel.startCall(user, CallType.VOICE) },
+      onVideoCallClick = { viewModel.startCall(user, CallType.VIDEO) },
       onAcceptGameInvite = { gameName ->
         when {
           gameName.contains("chess", ignoreCase = true) -> viewModel.launchGame(GameType.CHESS)
@@ -196,9 +204,11 @@ fun OliveApp(
         when (uiState.currentTab) {
           OliveTab.CHATS -> {
             ChatScreen(
+              conversations = uiState.chatConversations,
               besties = uiState.friends,
               chats = uiState.chats,
               onOpenConversation = { viewModel.openChat(it) },
+              onOpenCallHistory = { viewModel.openCallHistory() },
             )
           }
 
@@ -206,8 +216,11 @@ fun OliveApp(
             val context = LocalContext.current
             FriendsScreen(
               friends = uiState.friends,
+              closeFriends = uiState.closeFriends,
+              besties = uiState.besties,
               pendingContacts = uiState.pendingContacts,
               pendingRequests = uiState.pendingRequests,
+              sentPendingRequests = uiState.sentPendingRequests,
               onOliveContacts = uiState.onOliveContacts,
               inviteContacts = uiState.inviteContacts,
               isDiscoveringContacts = uiState.isDiscoveringContacts,
@@ -216,13 +229,14 @@ fun OliveApp(
               onToggleContactsPermission = { viewModel.setContactsPermission(it) },
               onDiscoverContacts = { viewModel.discoverContacts(context) },
               onSendFriendRequest = { user -> viewModel.sendFriendRequestToUser(user, context) },
+              onCancelSentFriendRequest = { user -> viewModel.cancelSentFriendRequest(user, context) },
               onInviteContact = { contact -> viewModel.inviteContact(context, contact) },
               onChatWithFriend = { viewModel.openChat(it) },
               onChallengeFriend = { user -> viewModel.openCreateGameDialog(user) },
-              onVoiceCallFriend = { user -> viewModel.startVoiceCall(user) },
+              onVoiceCallFriend = { user -> viewModel.startCall(user, CallType.VOICE) },
               onPlayGameFriend = { user -> viewModel.openCreateGameDialog(user) },
               onInviteFriendsClick = { viewModel.openInviteFriendsDialog() },
-              onRefreshContactsClick = { viewModel.discoverContacts(context) },
+              onRefreshContactsClick = { viewModel.discoverContacts(context, isManualRefresh = true) },
               onAcceptRequest = { viewModel.acceptFriendRequest(it, context) },
               onRejectRequest = { viewModel.rejectFriendRequest(it, context) },
               onRemoveFriend = { viewModel.removeFriend(it, context) },
@@ -233,6 +247,10 @@ fun OliveApp(
               onOpenMyQr = { viewModel.openMyQrCode() },
               onOpenScanner = { viewModel.openQrScanner() },
               onAddFriendSubmit = { viewModel.addContactByPhone(it) },
+              onViewUserProfile = { user -> viewModel.selectUserDetail(user) },
+              userSearchResults = uiState.userSearchResults,
+              isUserSearching = uiState.isUserSearching,
+              onSearchUsersQuery = { viewModel.searchUsers(it) },
             )
           }
 
@@ -272,6 +290,11 @@ fun OliveApp(
               onSwitchAccount = { viewModel.switchAccount(it) },
               onUnblockUser = { viewModel.unblockUser(it) },
               onDeleteAccount = { viewModel.deleteAccount() },
+              onUpdateProfileReal = { name, username, bio, country, avatarUrl, callback ->
+                viewModel.updateUserProfileReal(name, username, bio, country, avatarUrl, callback)
+              },
+              sessionToken = viewModel.getSessionToken(),
+              onOpenUserSearch = { viewModel.setUserSearchDialogOpen(true) },
             )
           }
         }
@@ -339,15 +362,88 @@ fun OliveApp(
   }
 
   uiState.selectedUserDetail?.let { user ->
+    val context = LocalContext.current
+    val isFriend = uiState.friends.any { it.id == user.id }
+    val isCloseFriend = uiState.closeFriends.any { it.id == user.id }
+    val isBestie = uiState.besties.any { it.id == user.id }
+    val hasPendingIncoming = uiState.pendingRequests.any { it.id == user.id }
+    val hasSentPending = uiState.sentPendingRequests.any { it.id == user.id }
+
     UserDetailDialog(
       user = user,
+      isFriend = isFriend,
+      isCloseFriend = isCloseFriend,
+      isBestie = isBestie,
+      hasPendingIncoming = hasPendingIncoming,
+      hasSentPending = hasSentPending,
       onDismiss = { viewModel.selectUserDetail(null) },
       onStartChat = { viewModel.openChat(it) },
       onWave = { viewModel.waveToUser(it) },
+      onSendFriendRequest = { viewModel.sendFriendRequestToUser(it, context) },
+      onAcceptRequest = { viewModel.acceptFriendRequest(it, context) },
+      onDeclineRequest = { viewModel.rejectFriendRequest(it, context) },
+      onRemoveFriend = { viewModel.removeFriend(it, context) },
+      onUpdateRelationship = { targetUser, level -> viewModel.updateRelationshipLevel(targetUser, level) },
+      onBlock = { viewModel.blockUser(it, context) },
     )
   }
 
-  // Active Voice Call Fullscreen Overlay (PRD Section 4 - Real-Time Voice Calling)
+  // Registered User Search Dialog (PRD Part 2)
+  if (uiState.isUserSearchDialogOpen) {
+    UserSearchDialog(
+      searchResults = uiState.userSearchResults,
+      isSearching = uiState.isUserSearching,
+      onSearchQueryChange = { viewModel.searchUsers(it) },
+      onDismiss = { viewModel.setUserSearchDialogOpen(false) },
+      onSelectUser = { user ->
+        viewModel.setUserSearchDialogOpen(false)
+        viewModel.selectUserDetail(user)
+      },
+      onStartChatWithUser = { user ->
+        viewModel.setUserSearchDialogOpen(false)
+        viewModel.openChat(user)
+      },
+    )
+  }
+
+  // Real Incoming Call Fullscreen Screen (PRD Part 6 Section 4)
+  uiState.incomingCallSession?.let { incomingSession ->
+    IncomingCallScreen(
+      session = incomingSession,
+      onAccept = { viewModel.acceptIncomingCall() },
+      onDecline = { viewModel.rejectIncomingCall() },
+    )
+  }
+
+  // Real Active Voice / Video Call Screen (PRD Part 6 Section 2 & 3)
+  uiState.activeCallSession?.let { activeSession ->
+    if (activeSession.type == CallType.VIDEO) {
+      VideoCallScreen(
+        session = activeSession,
+        currentUserAvatarUrl = uiState.currentUser.avatarUrl,
+        onEndCall = { durationSec -> viewModel.endActiveCall(durationSec) },
+      )
+    } else {
+      VoiceCallScreen(
+        session = activeSession,
+        onEndCall = { durationSec -> viewModel.endActiveCall(durationSec) },
+      )
+    }
+  }
+
+  // Call History Dialog (PRD Part 6 Section 9)
+  if (uiState.isCallHistoryOpen) {
+    CallHistoryDialog(
+      history = uiState.callHistory,
+      onDismiss = { viewModel.closeCallHistory() },
+      onCallback = { user, type ->
+        viewModel.closeCallHistory()
+        viewModel.startCall(user, type)
+      },
+    )
+  }
+
+  // Active Voice Call Legacy Overlay fallback
   uiState.activeVoiceCall?.let { callSession ->
     VoiceCallOverlay(
       callSession = callSession,

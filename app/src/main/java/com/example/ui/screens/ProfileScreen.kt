@@ -1,9 +1,16 @@
 package com.example.ui.screens
 
+import android.net.Uri
+import android.util.Base64
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -18,30 +25,44 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.AddPhotoAlternate
+import androidx.compose.material.icons.filled.ArrowDropDown
 import androidx.compose.material.icons.filled.Block
 import androidx.compose.material.icons.filled.Casino
+import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.DarkMode
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.EmojiEvents
 import androidx.compose.material.icons.filled.Hearing
+import androidx.compose.material.icons.filled.Image
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Logout
 import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.Notifications
+import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.QrCode
+import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Security
 import androidx.compose.material.icons.filled.Shield
+import androidx.compose.material.icons.filled.VerifiedUser
 import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -52,10 +73,13 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -70,7 +94,11 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
 import coil.request.ImageRequest
+import com.example.data.AnimeAvatarCatalog
+import com.example.data.FirebaseBackendService
+import com.example.data.RealBackendRepository
 import com.example.data.SampleData
+import com.example.data.api.ExternalSmsAuthRepository
 import com.example.model.AnimeAvatar
 import com.example.model.PrivacySettings
 import com.example.model.User
@@ -82,6 +110,8 @@ import com.example.ui.theme.NaturalPrimary
 import com.example.ui.theme.NaturalPrimaryContainer
 import com.example.ui.theme.NaturalSecondaryContainer
 import com.example.ui.theme.NaturalSurface
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 
 @Composable
 fun ProfileScreen(
@@ -98,9 +128,13 @@ fun ProfileScreen(
   onSwitchAccount: (User) -> Unit = {},
   onUnblockUser: (User) -> Unit = {},
   onDeleteAccount: () -> Unit = {},
+  onUpdateProfileReal: (name: String, username: String, bio: String, country: String, avatarUrl: String, callback: (Result<User>) -> Unit) -> Unit = { _, _, _, _, _, _ -> },
+  sessionToken: String? = null,
+  onOpenUserSearch: () -> Unit = {},
   modifier: Modifier = Modifier,
 ) {
   var showAvatarPicker by remember { mutableStateOf(false) }
+  var showEditProfileDialog by remember { mutableStateOf(false) }
   var showPrivacyModal by remember { mutableStateOf(false) }
   var showClearHistoryDialog by remember { mutableStateOf(false) }
   var showBlockedModal by remember { mutableStateOf(false) }
@@ -198,6 +232,51 @@ fun ProfileScreen(
 
             Spacer(modifier = Modifier.height(4.dp))
 
+            // Real User Account Info (Part 2: Immutable UID & masked phone)
+            Row(
+              horizontalArrangement = Arrangement.spacedBy(8.dp),
+              verticalAlignment = Alignment.CenterVertically,
+            ) {
+              Surface(
+                shape = RoundedCornerShape(6.dp),
+                color = NaturalSecondaryContainer,
+              ) {
+                Text(
+                  text = "ID: ${user.id.take(12)}",
+                  fontSize = 11.sp,
+                  color = NaturalOnSurfaceVariant,
+                  fontWeight = FontWeight.Medium,
+                  modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+                )
+              }
+              Surface(
+                shape = RoundedCornerShape(6.dp),
+                color = NaturalSecondaryContainer,
+              ) {
+                Text(
+                  text = "🔒 ${maskPhone(user.phone)}",
+                  fontSize = 11.sp,
+                  color = NaturalOnSurfaceVariant,
+                  fontWeight = FontWeight.Medium,
+                  modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+                )
+              }
+              Surface(
+                shape = RoundedCornerShape(6.dp),
+                color = Color(0xFFE8F5E9),
+              ) {
+                Text(
+                  text = "BASIC",
+                  fontSize = 10.sp,
+                  color = Color(0xFF2E7D32),
+                  fontWeight = FontWeight.Bold,
+                  modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+                )
+              }
+            }
+
+            Spacer(modifier = Modifier.height(4.dp))
+
             Text(
               text = user.bio,
               style = MaterialTheme.typography.bodyMedium.copy(color = NaturalOnSurfaceVariant),
@@ -230,6 +309,39 @@ fun ProfileScreen(
                 .background(NaturalCardBorder),
             )
             ProfileStatItem(count = "${user.joinedRoomsCount}", label = "Rooms Joined")
+          }
+
+          // Edit Profile & Search Users Actions (Part 2)
+          Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+          ) {
+            Button(
+              onClick = { showEditProfileDialog = true },
+              shape = RoundedCornerShape(14.dp),
+              colors = ButtonDefaults.buttonColors(containerColor = NaturalPrimary),
+              modifier = Modifier
+                .weight(1f)
+                .testTag("profile_edit_profile_btn"),
+            ) {
+              Icon(Icons.Filled.Edit, contentDescription = null, tint = Color.White, modifier = Modifier.size(16.dp))
+              Spacer(modifier = Modifier.width(6.dp))
+              Text("Edit Profile", color = Color.White, fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
+            }
+
+            OutlinedButton(
+              onClick = onOpenUserSearch,
+              shape = RoundedCornerShape(14.dp),
+              border = androidx.compose.foundation.BorderStroke(1.dp, NaturalCardBorder),
+              colors = ButtonDefaults.outlinedButtonColors(containerColor = Color.White),
+              modifier = Modifier
+                .weight(1f)
+                .testTag("profile_search_users_btn"),
+            ) {
+              Icon(Icons.Filled.Search, contentDescription = null, tint = NaturalPrimary, modifier = Modifier.size(16.dp))
+              Spacer(modifier = Modifier.width(6.dp))
+              Text("Find Users", color = NaturalPrimary, fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
+            }
           }
 
           // Personal QR Button
@@ -450,6 +562,22 @@ fun ProfileScreen(
       onAvatarSelected = { avatar ->
         onUpdateAvatar(avatar)
         showAvatarPicker = false
+      },
+    )
+  }
+
+  // Real Profile Editor Modal (Part 2)
+  if (showEditProfileDialog) {
+    EditProfileDialog(
+      currentUser = user,
+      sessionToken = sessionToken,
+      onDismiss = { showEditProfileDialog = false },
+      onSave = { name, username, bio, country, avatarUrl ->
+        onUpdateProfileReal(name, username, bio, country, avatarUrl) { res ->
+          if (res.isSuccess) {
+            showEditProfileDialog = false
+          }
+        }
       },
     )
   }
@@ -945,5 +1073,400 @@ fun PrivacySelectorOption(
     }
   }
 }
+
+/**
+ * Mask phone number so complete phone is never exposed publicly.
+ * e.g. "+16505551234" -> "+165 ••• 1234"
+ */
+private fun maskPhone(phone: String): String {
+  val clean = phone.trim()
+  if (clean.length <= 6) return clean
+  val prefix = clean.take(4)
+  val suffix = clean.takeLast(4)
+  return "$prefix ••• $suffix"
+}
+
+/**
+ * Part 2: Real Profile Editor Dialog
+ * Enables editing:
+ * - Avatar: From Device, Preset Anime Avatars, or Default
+ * - Display Name
+ * - Username (real-time server verification)
+ * - Bio (character counted)
+ * - Country (dropdown selector)
+ */
+@Composable
+fun EditProfileDialog(
+  currentUser: User,
+  sessionToken: String?,
+  onDismiss: () -> Unit,
+  onSave: (name: String, username: String, bio: String, country: String, avatarUrl: String) -> Unit,
+) {
+  val context = LocalContext.current
+  val coroutineScope = rememberCoroutineScope()
+
+  var displayName by remember { mutableStateOf(currentUser.name) }
+  var usernameInput by remember { mutableStateOf(currentUser.username) }
+  var bioInput by remember { mutableStateOf(currentUser.bio) }
+
+  val currentCountry = remember(currentUser.phone) {
+    RealBackendRepository.countries.firstOrNull { currentUser.phone.startsWith(it.dialCode) }
+      ?: RealBackendRepository.countries.first()
+  }
+  var selectedCountry by remember { mutableStateOf(currentCountry) }
+  var showCountryDropdown by remember { mutableStateOf(false) }
+
+  var selectedImageUri by remember { mutableStateOf<Uri?>(null) }
+  var currentAvatarUrl by remember { mutableStateOf(currentUser.avatarUrl) }
+  var showPresetDialog by remember { mutableStateOf(false) }
+  var isSaving by remember { mutableStateOf(false) }
+  var errorMessage by remember { mutableStateOf<String?>(null) }
+
+  val photoPickerLauncher = rememberLauncherForActivityResult(
+    contract = ActivityResultContracts.PickVisualMedia(),
+  ) { uri ->
+    if (uri != null) {
+      selectedImageUri = uri
+    }
+  }
+
+  var isCheckingUsername by remember { mutableStateOf(false) }
+  var isUsernameAvailable by remember { mutableStateOf(true) }
+  var usernameValidationMsg by remember { mutableStateOf<String?>(null) }
+
+  LaunchedEffect(usernameInput) {
+    val clean = usernameInput.removePrefix("@").trim()
+    if (clean.equals(currentUser.username.removePrefix("@"), ignoreCase = true)) {
+      isCheckingUsername = false
+      isUsernameAvailable = true
+      usernameValidationMsg = "Your current username"
+      return@LaunchedEffect
+    }
+    if (clean.length < 3) {
+      isUsernameAvailable = false
+      usernameValidationMsg = "At least 3 characters"
+      return@LaunchedEffect
+    }
+    if (clean.length > 25) {
+      isUsernameAvailable = false
+      usernameValidationMsg = "Max 25 characters"
+      return@LaunchedEffect
+    }
+    if (!clean.all { it.isLetterOrDigit() || it == '_' }) {
+      isUsernameAvailable = false
+      usernameValidationMsg = "Letters, numbers, and underscores only"
+      return@LaunchedEffect
+    }
+    isCheckingUsername = true
+    delay(350)
+    val takenLocally = FirebaseBackendService.isUsernameTaken("@$clean", currentUser.id)
+    val check = ExternalSmsAuthRepository.checkUsername("@$clean")
+    isCheckingUsername = false
+    if (takenLocally || check?.available == false) {
+      isUsernameAvailable = false
+      usernameValidationMsg = "Username @$clean is already taken"
+    } else {
+      isUsernameAvailable = true
+      usernameValidationMsg = "Username is available ✓"
+    }
+  }
+
+  AlertDialog(
+    onDismissRequest = { if (!isSaving) onDismiss() },
+    shape = RoundedCornerShape(24.dp),
+    containerColor = Color.White,
+    title = {
+      Text(
+        text = "Edit Profile 🌿",
+        style = MaterialTheme.typography.titleLarge.copy(
+          fontWeight = FontWeight.Bold,
+          color = NaturalPrimary,
+        ),
+      )
+    },
+    text = {
+      Column(
+        modifier = Modifier
+          .fillMaxWidth()
+          .height(420.dp)
+          .verticalScroll(rememberScrollState()),
+        verticalArrangement = Arrangement.spacedBy(14.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+      ) {
+        // Profile Image Section
+        Box(
+          modifier = Modifier
+            .size(86.dp)
+            .clip(CircleShape)
+            .border(2.dp, NaturalPrimary, CircleShape)
+            .background(NaturalSecondaryContainer),
+          contentAlignment = Alignment.Center,
+        ) {
+          when {
+            selectedImageUri != null -> {
+              AsyncImage(
+                model = ImageRequest.Builder(LocalContext.current)
+                  .data(selectedImageUri)
+                  .crossfade(true)
+                  .build(),
+                contentDescription = "New Profile Picture",
+                contentScale = ContentScale.Crop,
+                modifier = Modifier.fillMaxSize(),
+              )
+            }
+            currentAvatarUrl.isNotBlank() -> {
+              AsyncImage(
+                model = ImageRequest.Builder(LocalContext.current)
+                  .data(currentAvatarUrl)
+                  .crossfade(true)
+                  .build(),
+                contentDescription = "Current Profile Picture",
+                contentScale = ContentScale.Crop,
+                modifier = Modifier.fillMaxSize(),
+              )
+            }
+            else -> {
+              Icon(Icons.Filled.Person, contentDescription = null, tint = NaturalPrimary, modifier = Modifier.size(44.dp))
+            }
+          }
+        }
+
+        // Image options buttons
+        Row(
+          horizontalArrangement = Arrangement.spacedBy(8.dp),
+          verticalAlignment = Alignment.CenterVertically,
+        ) {
+          OutlinedButton(
+            onClick = {
+              photoPickerLauncher.launch(
+                PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly),
+              )
+            },
+            shape = RoundedCornerShape(10.dp),
+            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+            modifier = Modifier.testTag("edit_profile_pick_photo_btn"),
+          ) {
+            Icon(Icons.Filled.AddPhotoAlternate, contentDescription = null, modifier = Modifier.size(14.dp), tint = NaturalPrimary)
+            Spacer(modifier = Modifier.width(4.dp))
+            Text("Device", fontSize = 11.sp, color = NaturalPrimary)
+          }
+
+          OutlinedButton(
+            onClick = { showPresetDialog = true },
+            shape = RoundedCornerShape(10.dp),
+            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+            modifier = Modifier.testTag("edit_profile_pick_preset_btn"),
+          ) {
+            Icon(Icons.Filled.Image, contentDescription = null, modifier = Modifier.size(14.dp), tint = NaturalPrimary)
+            Spacer(modifier = Modifier.width(4.dp))
+            Text("Presets", fontSize = 11.sp, color = NaturalPrimary)
+          }
+
+          IconButton(
+            onClick = {
+              selectedImageUri = null
+              currentAvatarUrl = AnimeAvatarCatalog.avatars.first().avatarUrl
+            },
+            modifier = Modifier.size(32.dp).testTag("edit_profile_remove_avatar_btn"),
+          ) {
+            Icon(Icons.Filled.Delete, contentDescription = "Remove", tint = Color(0xFFC62828), modifier = Modifier.size(18.dp))
+          }
+        }
+
+        // Display Name
+        Column(modifier = Modifier.fillMaxWidth()) {
+          Text("Display Name", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = NaturalPrimary)
+          Spacer(modifier = Modifier.height(4.dp))
+          OutlinedTextField(
+            value = displayName,
+            onValueChange = { displayName = it },
+            singleLine = true,
+            shape = RoundedCornerShape(12.dp),
+            modifier = Modifier.fillMaxWidth().testTag("edit_profile_name_input"),
+          )
+        }
+
+        // Username
+        Column(modifier = Modifier.fillMaxWidth()) {
+          Text("Username", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = NaturalPrimary)
+          Spacer(modifier = Modifier.height(4.dp))
+          OutlinedTextField(
+            value = usernameInput,
+            onValueChange = {
+              val clean = it.filter { char -> char.isLetterOrDigit() || char == '_' || char == '@' }
+              usernameInput = if (clean.startsWith("@")) clean else "@$clean"
+            },
+            singleLine = true,
+            trailingIcon = {
+              when {
+                isCheckingUsername -> CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp, color = NaturalPrimary)
+                isUsernameAvailable -> Icon(Icons.Filled.Check, contentDescription = null, tint = Color(0xFF2E7D32))
+                else -> Icon(Icons.Filled.Close, contentDescription = null, tint = Color(0xFFC62828))
+              }
+            },
+            shape = RoundedCornerShape(12.dp),
+            modifier = Modifier.fillMaxWidth().testTag("edit_profile_username_input"),
+          )
+          if (usernameValidationMsg != null) {
+            Text(
+              text = usernameValidationMsg!!,
+              fontSize = 10.sp,
+              color = if (isUsernameAvailable) Color(0xFF2E7D32) else Color(0xFFC62828),
+              modifier = Modifier.padding(start = 4.dp, top = 2.dp),
+            )
+          }
+        }
+
+        // Bio
+        Column(modifier = Modifier.fillMaxWidth()) {
+          Text("Bio", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = NaturalPrimary)
+          Spacer(modifier = Modifier.height(4.dp))
+          OutlinedTextField(
+            value = bioInput,
+            onValueChange = { if (it.length <= 160) bioInput = it },
+            minLines = 2,
+            maxLines = 3,
+            shape = RoundedCornerShape(12.dp),
+            modifier = Modifier.fillMaxWidth().testTag("edit_profile_bio_input"),
+          )
+        }
+
+        // Country
+        Column(modifier = Modifier.fillMaxWidth()) {
+          Text("Country", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = NaturalPrimary)
+          Spacer(modifier = Modifier.height(4.dp))
+          Box(modifier = Modifier.fillMaxWidth()) {
+            OutlinedButton(
+              onClick = { showCountryDropdown = true },
+              shape = RoundedCornerShape(12.dp),
+              modifier = Modifier.fillMaxWidth().height(50.dp),
+            ) {
+              Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+              ) {
+                Text("${selectedCountry.flag} ${selectedCountry.name}")
+                Icon(Icons.Filled.ArrowDropDown, contentDescription = null)
+              }
+            }
+            DropdownMenu(
+              expanded = showCountryDropdown,
+              onDismissRequest = { showCountryDropdown = false },
+              modifier = Modifier.height(260.dp),
+            ) {
+              RealBackendRepository.countries.forEach { c ->
+                DropdownMenuItem(
+                  text = { Text("${c.flag} ${c.name}") },
+                  onClick = {
+                    selectedCountry = c
+                    showCountryDropdown = false
+                  },
+                )
+              }
+            }
+          }
+        }
+
+        if (errorMessage != null) {
+          Text(errorMessage!!, color = Color(0xFFC62828), fontSize = 12.sp)
+        }
+      }
+    },
+    confirmButton = {
+      Button(
+        onClick = {
+          coroutineScope.launch {
+            isSaving = true
+            var finalAvatarUrl = currentAvatarUrl
+            if (selectedImageUri != null && !sessionToken.isNullOrBlank()) {
+              try {
+                val inputStream = context.contentResolver.openInputStream(selectedImageUri!!)
+                val bytes = inputStream?.use { it.readBytes() }
+                if (bytes != null && bytes.isNotEmpty()) {
+                  val base64 = Base64.encodeToString(bytes, Base64.NO_WRAP)
+                  val dataUri = "data:image/jpeg;base64,$base64"
+                  val res = ExternalSmsAuthRepository.uploadAvatar(sessionToken, dataUri)
+                  if (res.isSuccess) {
+                    finalAvatarUrl = res.getOrThrow()
+                  }
+                }
+              } catch (e: Exception) {
+                // Fallback to existing
+              }
+            }
+            val cleanUsername = if (usernameInput.startsWith("@")) usernameInput.trim() else "@${usernameInput.trim()}"
+            onSave(displayName.trim(), cleanUsername, bioInput.trim(), selectedCountry.name, finalAvatarUrl)
+            isSaving = false
+          }
+        },
+        enabled = displayName.trim().length >= 2 && isUsernameAvailable && !isSaving,
+        colors = ButtonDefaults.buttonColors(containerColor = NaturalPrimary),
+        shape = RoundedCornerShape(12.dp),
+        modifier = Modifier.testTag("edit_profile_confirm_btn"),
+      ) {
+        if (isSaving) {
+          CircularProgressIndicator(modifier = Modifier.size(16.dp), color = Color.White, strokeWidth = 2.dp)
+          Spacer(modifier = Modifier.width(6.dp))
+          Text("Saving...")
+        } else {
+          Text("Save Changes")
+        }
+      }
+    },
+    dismissButton = {
+      OutlinedButton(
+        onClick = onDismiss,
+        shape = RoundedCornerShape(12.dp),
+      ) {
+        Text("Cancel")
+      }
+    },
+  )
+
+  // Preset avatar selection dialog
+  if (showPresetDialog) {
+    AlertDialog(
+      onDismissRequest = { showPresetDialog = false },
+      title = { Text("Choose Avatar Preset", fontWeight = FontWeight.Bold, color = NaturalPrimary) },
+      text = {
+        Box(modifier = Modifier.height(280.dp)) {
+          LazyVerticalGrid(
+            columns = GridCells.Fixed(3),
+            contentPadding = PaddingValues(4.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+          ) {
+            items(AnimeAvatarCatalog.avatars.take(24)) { av ->
+              Box(
+                modifier = Modifier
+                  .size(72.dp)
+                  .clip(RoundedCornerShape(10.dp))
+                  .border(1.dp, NaturalCardBorder, RoundedCornerShape(10.dp))
+                  .clickable {
+                    currentAvatarUrl = av.avatarUrl
+                    selectedImageUri = null
+                    showPresetDialog = false
+                  },
+              ) {
+                AsyncImage(
+                  model = ImageRequest.Builder(LocalContext.current).data(av.avatarUrl).crossfade(true).build(),
+                  contentDescription = av.name,
+                  contentScale = ContentScale.Crop,
+                  modifier = Modifier.fillMaxSize(),
+                )
+              }
+            }
+          }
+        }
+      },
+      confirmButton = {
+        TextButton(onClick = { showPresetDialog = false }) { Text("Close") }
+      },
+      shape = RoundedCornerShape(16.dp),
+    )
+  }
+}
+
 
 

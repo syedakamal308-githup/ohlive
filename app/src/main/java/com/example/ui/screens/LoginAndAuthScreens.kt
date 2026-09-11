@@ -27,18 +27,35 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
+import android.net.Uri
+import android.util.Base64
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.AddPhotoAlternate
 import androidx.compose.material.icons.filled.ArrowDropDown
 import androidx.compose.material.icons.filled.Chat
+import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.Image
 import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material.icons.filled.Person
+import androidx.compose.material.icons.filled.Public
+import androidx.compose.material.icons.filled.Security
 import androidx.compose.material.icons.filled.Shield
 import androidx.compose.material.icons.filled.Warning
+import com.example.data.api.ExternalSmsAuthRepository
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
@@ -49,12 +66,16 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import kotlinx.coroutines.delay
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -104,6 +125,7 @@ enum class AuthStep {
   REG_OTP,
   REG_USERNAME,
   REG_AVATAR,
+  COMPLETE_PROFILE,
   REG_SUCCESS,
   LOGIN_PHONE,
   LOGIN_ACCOUNT_NOT_FOUND,
@@ -140,6 +162,7 @@ fun LoginAndAuthScreen(
   var resendToken by remember { mutableStateOf<PhoneAuthProvider.ForceResendingToken?>(null) }
   var verifiedUid by remember { mutableStateOf("") }
   var verifiedPhone by remember { mutableStateOf("") }
+  var verifiedSessionToken by remember { mutableStateOf<String?>(null) }
 
   var errorMessage by remember { mutableStateOf<String?>(null) }
   var isProcessing by remember { mutableStateOf(false) }
@@ -214,12 +237,9 @@ fun LoginAndAuthScreen(
           buttonText = "SEND OTP",
           processingText = "SENDING...",
           onContinue = {
-            if (phoneInput.trim().length < 7) {
+            val cleanDigits = phoneInput.filter { it.isDigit() }
+            if (cleanDigits.length < 7 || cleanDigits.length > 15) {
               errorMessage = "Please enter a valid phone number."
-              return@AuthPhoneStepView
-            }
-            if (activity == null) {
-              errorMessage = "System error: Android Activity unavailable."
               return@AuthPhoneStepView
             }
             errorMessage = null
@@ -233,50 +253,27 @@ fun LoginAndAuthScreen(
                 return@launch
               }
 
-              FirebaseBackendService.sendPhoneOtp(
-                activity = activity,
-                e164PhoneNumber = formattedE164,
-                resendToken = resendToken,
-                callbacks = object : FirebaseBackendService.PhoneOtpCallbacks {
-                  override fun onCodeSent(codeVerificationId: String, token: PhoneAuthProvider.ForceResendingToken) {
-                    verificationId = codeVerificationId
-                    resendToken = token
-                    otpInput = ""
-                    isProcessing = false
-                    currentStep = AuthStep.REG_OTP
-                  }
-
-                  override fun onCodeAutoRetrievalTimeOut(codeVerificationId: String) {
-                    verificationId = codeVerificationId
-                    isProcessing = false
-                  }
-
-                  override fun onVerificationCompleted(credential: PhoneAuthCredential) {
-                    isProcessing = true
-                    coroutineScope.launch {
-                      val result = FirebaseBackendService.signInWithCredential(credential)
-                      isProcessing = false
-                      result.fold(
-                        onSuccess = { firebaseUser ->
-                          verifiedUid = firebaseUser.uid
-                          verifiedPhone = firebaseUser.phoneNumber ?: formattedE164
-                          val baseHandle = nameInput.trim().lowercase().replace(" ", "_").filter { it.isLetterOrDigit() || it == '_' }
-                          usernameInput = "@${baseHandle.ifEmpty { "user" }}"
-                          currentStep = AuthStep.REG_USERNAME
-                        },
-                        onFailure = { err ->
-                          errorMessage = err.localizedMessage ?: "Verification error"
-                        }
-                      )
-                    }
-                  }
-
-                  override fun onVerificationFailed(exception: Exception, userFriendlyMessage: String) {
-                    isProcessing = false
-                    errorMessage = userFriendlyMessage
-                  }
+              val otpResult = RealBackendRepository.requestExternalSmsOtp(formattedE164)
+              isProcessing = false
+              when (otpResult) {
+                is OtpRequestResult.CodeSent -> {
+                  otpInput = ""
+                  errorMessage = null
+                  currentStep = AuthStep.REG_OTP
                 }
-              )
+                is OtpRequestResult.ProviderNotConfigured -> {
+                  errorMessage = otpResult.message
+                }
+                is OtpRequestResult.RateLimited -> {
+                  errorMessage = otpResult.message
+                }
+                is OtpRequestResult.Error -> {
+                  errorMessage = otpResult.message
+                }
+                else -> {
+                  errorMessage = "Backend connection failed"
+                }
+              }
             }
           },
           onBack = { currentStep = AuthStep.REG_NAME },
@@ -301,73 +298,73 @@ fun LoginAndAuthScreen(
             errorMessage = null
             isProcessing = true
             coroutineScope.launch {
-              val result = FirebaseBackendService.verifyOtpAndSignIn(
-                verificationId = verificationId,
+              val result = RealBackendRepository.verifyExternalSmsOtp(
+                e164PhoneNumber = fullFormattedPhone,
                 smsCode = otpInput.trim(),
               )
               isProcessing = false
-              result.fold(
-                onSuccess = { firebaseUser ->
-                  verifiedUid = firebaseUser.uid
-                  verifiedPhone = firebaseUser.phoneNumber ?: fullFormattedPhone
+              when (result) {
+                is VerifyOtpResult.RegistrationVerified -> {
+                  verifiedUid = result.uid
+                  verifiedPhone = result.phone
+                  verifiedSessionToken = result.sessionToken
                   val baseHandle = nameInput.trim().lowercase().replace(" ", "_").filter { it.isLetterOrDigit() || it == '_' }
                   usernameInput = "@${baseHandle.ifEmpty { "user" }}"
-                  currentStep = AuthStep.REG_USERNAME
-                },
-                onFailure = { err ->
-                  errorMessage = err.localizedMessage ?: "Incorrect verification code. Please try again."
+                  currentStep = AuthStep.COMPLETE_PROFILE
                 }
-              )
+                is VerifyOtpResult.LoginSuccess -> {
+                  onLoginSuccess(result.user, result.session)
+                }
+                is VerifyOtpResult.InvalidOtp -> {
+                  errorMessage = "Invalid verification code. Please try again."
+                }
+                is VerifyOtpResult.Expired -> {
+                  errorMessage = result.message
+                }
+                is VerifyOtpResult.TooManyAttempts -> {
+                  errorMessage = result.message
+                }
+                is VerifyOtpResult.ProviderNotConfigured -> {
+                  errorMessage = result.message
+                }
+                is VerifyOtpResult.Error -> {
+                  errorMessage = result.message
+                }
+                else -> {
+                  errorMessage = "Invalid verification code. Please try again."
+                }
+              }
             }
           },
           onResend = {
-            if (activity != null) {
-              isProcessing = true
+            isProcessing = true
+            coroutineScope.launch {
               val formattedE164 = FirebaseBackendService.formatE164(selectedCountry.dialCode, phoneInput)
-              FirebaseBackendService.sendPhoneOtp(
-                activity = activity,
-                e164PhoneNumber = formattedE164,
-                resendToken = resendToken,
-                callbacks = object : FirebaseBackendService.PhoneOtpCallbacks {
-                  override fun onCodeSent(codeVerificationId: String, token: PhoneAuthProvider.ForceResendingToken) {
-                    verificationId = codeVerificationId
-                    resendToken = token
-                    isProcessing = false
-                    errorMessage = null
-                  }
-
-                  override fun onCodeAutoRetrievalTimeOut(codeVerificationId: String) {
-                    verificationId = codeVerificationId
-                    isProcessing = false
-                  }
-
-                  override fun onVerificationCompleted(credential: PhoneAuthCredential) {
-                    isProcessing = true
-                    coroutineScope.launch {
-                      val result = FirebaseBackendService.signInWithCredential(credential)
-                      isProcessing = false
-                      result.fold(
-                        onSuccess = { firebaseUser ->
-                          verifiedUid = firebaseUser.uid
-                          verifiedPhone = firebaseUser.phoneNumber ?: formattedE164
-                          val baseHandle = nameInput.trim().lowercase().replace(" ", "_").filter { it.isLetterOrDigit() || it == '_' }
-                          usernameInput = "@${baseHandle.ifEmpty { "user" }}"
-                          currentStep = AuthStep.REG_USERNAME
-                        },
-                        onFailure = { err ->
-                          errorMessage = err.localizedMessage ?: "Verification error"
-                        }
-                      )
-                    }
-                  }
-
-                  override fun onVerificationFailed(exception: Exception, userFriendlyMessage: String) {
-                    isProcessing = false
-                    errorMessage = userFriendlyMessage
-                  }
+              val result = RealBackendRepository.requestExternalSmsOtp(formattedE164)
+              isProcessing = false
+              when (result) {
+                is OtpRequestResult.CodeSent -> {
+                  errorMessage = null
                 }
-              )
+                is OtpRequestResult.RateLimited -> {
+                  errorMessage = result.message
+                }
+                is OtpRequestResult.ProviderNotConfigured -> {
+                  errorMessage = result.message
+                }
+                is OtpRequestResult.Error -> {
+                  errorMessage = result.message
+                }
+                else -> {
+                  errorMessage = "Unable to send verification SMS."
+                }
+              }
             }
+          },
+          onChangePhoneNumber = {
+            otpInput = ""
+            errorMessage = null
+            currentStep = AuthStep.REG_PHONE
           },
           onBack = { currentStep = AuthStep.REG_PHONE },
         )
@@ -441,6 +438,45 @@ fun LoginAndAuthScreen(
         )
       }
 
+      AuthStep.COMPLETE_PROFILE -> {
+        AuthCompleteProfileStepView(
+          verifiedPhone = if (verifiedPhone.isNotBlank()) verifiedPhone else fullFormattedPhone,
+          initialName = nameInput,
+          sessionToken = verifiedSessionToken,
+          isProcessing = isProcessing,
+          errorMessage = errorMessage,
+          onComplete = { displayName, username, bio, country, avatarUrl ->
+            errorMessage = null
+            isProcessing = true
+            coroutineScope.launch {
+              val effectivePhone = if (verifiedPhone.isNotBlank()) verifiedPhone else fullFormattedPhone
+              val result = RealBackendRepository.completeRegistration(
+                uid = verifiedUid,
+                name = displayName,
+                rawPhone = effectivePhone,
+                username = username,
+                avatarUrl = avatarUrl,
+                country = country,
+                bio = bio,
+                sessionToken = verifiedSessionToken,
+              )
+              isProcessing = false
+              when (result) {
+                is CompleteRegistrationResult.Success -> {
+                  registeredUserResult = result.user
+                  registeredSessionResult = result.session
+                  currentStep = AuthStep.REG_SUCCESS
+                }
+                is CompleteRegistrationResult.Error -> {
+                  errorMessage = result.message
+                }
+              }
+            }
+          },
+          onBack = { currentStep = AuthStep.REG_OTP },
+        )
+      }
+
       AuthStep.REG_SUCCESS -> {
         val user = registeredUserResult ?: SampleData.defaultUser
         AuthRegistrationSuccessView(
@@ -468,12 +504,9 @@ fun LoginAndAuthScreen(
           buttonText = "CONTINUE",
           processingText = "CHECKING...",
           onContinue = {
-            if (phoneInput.trim().length < 7) {
+            val cleanDigits = phoneInput.filter { it.isDigit() }
+            if (cleanDigits.length < 7 || cleanDigits.length > 15) {
               errorMessage = "Please enter a valid phone number."
-              return@AuthPhoneStepView
-            }
-            if (activity == null) {
-              errorMessage = "System error: Android Activity unavailable."
               return@AuthPhoneStepView
             }
             errorMessage = null
@@ -487,57 +520,27 @@ fun LoginAndAuthScreen(
                 return@launch
               }
 
-              FirebaseBackendService.sendPhoneOtp(
-                activity = activity,
-                e164PhoneNumber = formattedE164,
-                resendToken = resendToken,
-                callbacks = object : FirebaseBackendService.PhoneOtpCallbacks {
-                  override fun onCodeSent(codeVerificationId: String, token: PhoneAuthProvider.ForceResendingToken) {
-                    verificationId = codeVerificationId
-                    resendToken = token
-                    otpInput = ""
-                    isProcessing = false
-                    currentStep = AuthStep.LOGIN_OTP
-                  }
-
-                  override fun onCodeAutoRetrievalTimeOut(codeVerificationId: String) {
-                    verificationId = codeVerificationId
-                    isProcessing = false
-                  }
-
-                  override fun onVerificationCompleted(credential: PhoneAuthCredential) {
-                    isProcessing = true
-                    coroutineScope.launch {
-                      val result = FirebaseBackendService.signInWithCredential(credential)
-                      isProcessing = false
-                      result.fold(
-                        onSuccess = { firebaseUser ->
-                          val profile = FirebaseBackendService.getUserProfile(firebaseUser.uid)
-                          if (profile != null) {
-                            val session = AuthSession(
-                              token = "fb_session_${firebaseUser.uid}",
-                              userId = profile.id,
-                            )
-                            onLoginSuccess(profile, session)
-                          } else {
-                            verifiedUid = firebaseUser.uid
-                            verifiedPhone = firebaseUser.phoneNumber ?: formattedE164
-                            currentStep = AuthStep.REG_NAME
-                          }
-                        },
-                        onFailure = { err ->
-                          errorMessage = err.localizedMessage ?: "Verification error"
-                        }
-                      )
-                    }
-                  }
-
-                  override fun onVerificationFailed(exception: Exception, userFriendlyMessage: String) {
-                    isProcessing = false
-                    errorMessage = userFriendlyMessage
-                  }
+              val otpResult = RealBackendRepository.requestExternalSmsOtp(formattedE164)
+              isProcessing = false
+              when (otpResult) {
+                is OtpRequestResult.CodeSent -> {
+                  otpInput = ""
+                  errorMessage = null
+                  currentStep = AuthStep.LOGIN_OTP
                 }
-              )
+                is OtpRequestResult.ProviderNotConfigured -> {
+                  errorMessage = otpResult.message
+                }
+                is OtpRequestResult.RateLimited -> {
+                  errorMessage = otpResult.message
+                }
+                is OtpRequestResult.Error -> {
+                  errorMessage = otpResult.message
+                }
+                else -> {
+                  errorMessage = "Backend connection failed"
+                }
+              }
             }
           },
           onBack = { currentStep = AuthStep.WELCOME },
@@ -579,10 +582,9 @@ fun LoginAndAuthScreen(
             errorMessage = null
             isProcessing = true
             coroutineScope.launch {
-              val result = RealBackendRepository.verifyOtpWithFirebase(
-                verificationId = verificationId,
+              val result = RealBackendRepository.verifyExternalSmsOtp(
+                e164PhoneNumber = fullFormattedPhone,
                 smsCode = otpInput.trim(),
-                rawPhone = fullFormattedPhone,
               )
               isProcessing = false
               when (result) {
@@ -592,75 +594,64 @@ fun LoginAndAuthScreen(
                 is VerifyOtpResult.RegistrationVerified -> {
                   verifiedUid = result.uid
                   verifiedPhone = result.phone
-                  currentStep = AuthStep.REG_NAME
+                  verifiedSessionToken = result.sessionToken
+                  val baseHandle = nameInput.trim().lowercase().replace(" ", "_").filter { it.isLetterOrDigit() || it == '_' }
+                  usernameInput = "@${baseHandle.ifEmpty { "user" }}"
+                  currentStep = AuthStep.COMPLETE_PROFILE
                 }
                 is VerifyOtpResult.InvalidOtp -> {
+                  errorMessage = "Invalid verification code. Please try again."
+                }
+                is VerifyOtpResult.Expired -> {
+                  errorMessage = result.message
+                }
+                is VerifyOtpResult.TooManyAttempts -> {
+                  errorMessage = result.message
+                }
+                is VerifyOtpResult.ProviderNotConfigured -> {
                   errorMessage = result.message
                 }
                 is VerifyOtpResult.AccountNotFound -> {
                   currentStep = AuthStep.LOGIN_ACCOUNT_NOT_FOUND
                 }
+                is VerifyOtpResult.Error -> {
+                  errorMessage = result.message
+                }
                 else -> {
-                  errorMessage = "Verification failed. Please check the code and try again."
+                  errorMessage = "Invalid verification code. Please try again."
                 }
               }
             }
           },
           onResend = {
-            if (activity != null) {
-              isProcessing = true
+            isProcessing = true
+            coroutineScope.launch {
               val formattedE164 = FirebaseBackendService.formatE164(selectedCountry.dialCode, phoneInput)
-              FirebaseBackendService.sendPhoneOtp(
-                activity = activity,
-                e164PhoneNumber = formattedE164,
-                resendToken = resendToken,
-                callbacks = object : FirebaseBackendService.PhoneOtpCallbacks {
-                  override fun onCodeSent(codeVerificationId: String, token: PhoneAuthProvider.ForceResendingToken) {
-                    verificationId = codeVerificationId
-                    resendToken = token
-                    isProcessing = false
-                    errorMessage = null
-                  }
-
-                  override fun onCodeAutoRetrievalTimeOut(codeVerificationId: String) {
-                    verificationId = codeVerificationId
-                    isProcessing = false
-                  }
-
-                  override fun onVerificationCompleted(credential: PhoneAuthCredential) {
-                    isProcessing = true
-                    coroutineScope.launch {
-                      val result = FirebaseBackendService.signInWithCredential(credential)
-                      isProcessing = false
-                      result.fold(
-                        onSuccess = { firebaseUser ->
-                          val profile = FirebaseBackendService.getUserProfile(firebaseUser.uid)
-                          if (profile != null) {
-                            val session = AuthSession(
-                              token = "fb_session_${firebaseUser.uid}",
-                              userId = profile.id,
-                            )
-                            onLoginSuccess(profile, session)
-                          } else {
-                            verifiedUid = firebaseUser.uid
-                            verifiedPhone = firebaseUser.phoneNumber ?: formattedE164
-                            currentStep = AuthStep.REG_NAME
-                          }
-                        },
-                        onFailure = { err ->
-                          errorMessage = err.localizedMessage ?: "Verification error"
-                        }
-                      )
-                    }
-                  }
-
-                  override fun onVerificationFailed(exception: Exception, userFriendlyMessage: String) {
-                    isProcessing = false
-                    errorMessage = userFriendlyMessage
-                  }
+              val result = RealBackendRepository.requestExternalSmsOtp(formattedE164)
+              isProcessing = false
+              when (result) {
+                is OtpRequestResult.CodeSent -> {
+                  errorMessage = null
                 }
-              )
+                is OtpRequestResult.RateLimited -> {
+                  errorMessage = result.message
+                }
+                is OtpRequestResult.ProviderNotConfigured -> {
+                  errorMessage = result.message
+                }
+                is OtpRequestResult.Error -> {
+                  errorMessage = result.message
+                }
+                else -> {
+                  errorMessage = "Unable to send verification SMS."
+                }
+              }
             }
+          },
+          onChangePhoneNumber = {
+            otpInput = ""
+            errorMessage = null
+            currentStep = AuthStep.LOGIN_PHONE
           },
           onBack = { currentStep = AuthStep.LOGIN_PHONE },
         )
@@ -1083,8 +1074,18 @@ fun AuthOtpStepView(
   isProcessing: Boolean,
   onVerify: () -> Unit,
   onResend: () -> Unit,
+  onChangePhoneNumber: () -> Unit = {},
   onBack: () -> Unit,
 ) {
+  var remainingCooldown by remember { mutableIntStateOf(60) }
+
+  LaunchedEffect(remainingCooldown) {
+    if (remainingCooldown > 0) {
+      delay(1000)
+      remainingCooldown -= 1
+    }
+  }
+
   Column(
     modifier = Modifier
       .fillMaxSize()
@@ -1109,7 +1110,7 @@ fun AuthOtpStepView(
         )
       }
 
-      // Real Cellular Carrier SMS Delivery Notice (Zero local/fake OTP generation)
+      // External SMS Provider Notice (Backend-verified OTP)
       Card(
         shape = RoundedCornerShape(16.dp),
         colors = CardDefaults.cardColors(containerColor = NaturalPrimaryContainer),
@@ -1130,15 +1131,15 @@ fun AuthOtpStepView(
               verticalAlignment = Alignment.CenterVertically,
               horizontalArrangement = Arrangement.spacedBy(6.dp),
             ) {
-              Icon(Icons.Filled.Chat, contentDescription = null, tint = NaturalPrimary, modifier = Modifier.size(16.dp))
-              Text("SMS Verification • Firebase", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = NaturalPrimary)
+              Icon(Icons.Filled.Security, contentDescription = null, tint = NaturalPrimary, modifier = Modifier.size(16.dp))
+              Text("SMS Verification • Twilio Verify", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = NaturalPrimary)
             }
             Surface(
               shape = RoundedCornerShape(8.dp),
               color = NaturalPrimary.copy(alpha = 0.15f),
             ) {
               Text(
-                text = "Carrier SMS",
+                text = "External SMS",
                 fontSize = 11.sp,
                 fontWeight = FontWeight.Bold,
                 color = NaturalPrimary,
@@ -1147,7 +1148,7 @@ fun AuthOtpStepView(
             }
           }
           Text(
-            text = "Enter the 6-digit security code sent to $phoneNumber. Standard carrier messaging rates may apply.",
+            text = "Enter the 6-digit code sent to your phone. Codes are verified securely by the backend.",
             fontSize = 12.sp,
             color = NaturalOnBackground,
           )
@@ -1156,7 +1157,7 @@ fun AuthOtpStepView(
 
       Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Text(
-          text = "Enter 6-digit verification code",
+          text = "Enter the 6-digit code sent to your phone.",
           style = MaterialTheme.typography.headlineSmall.copy(
             fontWeight = FontWeight.Bold,
             color = NaturalPrimary,
@@ -1171,7 +1172,9 @@ fun AuthOtpStepView(
       // 6-digit input
       OutlinedTextField(
         value = otp,
-        onValueChange = onOtpChange,
+        onValueChange = { newDigits ->
+          onOtpChange(newDigits.filter { it.isDigit() }.take(6))
+        },
         placeholder = { Text("• • • • • •") },
         singleLine = true,
         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
@@ -1217,18 +1220,41 @@ fun AuthOtpStepView(
 
       Row(
         modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.Center,
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically,
       ) {
-        Text(
-          text = "Didn't receive code? Resend OTP",
-          color = NaturalPrimary,
-          fontWeight = FontWeight.Bold,
-          fontSize = 13.sp,
-          modifier = Modifier
-            .clickable { onResend() }
-            .padding(8.dp)
-            .testTag("otp_resend_button"),
-        )
+        if (remainingCooldown > 0) {
+          Text(
+            text = "Resend OTP in ${remainingCooldown}s",
+            color = NaturalOnSurfaceVariant,
+            fontSize = 13.sp,
+            modifier = Modifier.padding(vertical = 8.dp),
+          )
+        } else {
+          Text(
+            text = "Didn't receive code? Resend OTP",
+            color = NaturalPrimary,
+            fontWeight = FontWeight.Bold,
+            fontSize = 13.sp,
+            modifier = Modifier
+              .clickable(enabled = !isProcessing) {
+                remainingCooldown = 60
+                onResend()
+              }
+              .padding(vertical = 8.dp)
+              .testTag("otp_resend_button"),
+          )
+        }
+
+        TextButton(
+          onClick = onChangePhoneNumber,
+          enabled = !isProcessing,
+          modifier = Modifier.testTag("otp_change_phone_button"),
+        ) {
+          Icon(Icons.Filled.Edit, contentDescription = null, modifier = Modifier.size(14.dp), tint = NaturalPrimary)
+          Spacer(modifier = Modifier.width(4.dp))
+          Text("Change number", color = NaturalPrimary, fontWeight = FontWeight.SemiBold, fontSize = 12.sp)
+        }
       }
     }
 
@@ -1783,5 +1809,646 @@ fun AuthAccountNotFoundView(
         )
       }
     }
+  }
+}
+
+/**
+ * Part 2: Complete Your Profile (First-Time Registration Setup)
+ * Allows user to:
+ * - Select an image from device (Android PhotoPicker), choose an Anime Avatar preset, or remove picture
+ * - Enter Display Name (required)
+ * - Enter Username with real-time server check and visual availability feedback
+ * - Enter Bio (optional)
+ * - Select Country (auto-detected from phone dial code, editable)
+ * - View verified phone badge (protected, never public)
+ * - Save & Continue with loading state and backend persistence
+ */
+sealed interface UsernameStatus {
+  object Idle : UsernameStatus
+  object Checking : UsernameStatus
+  object Available : UsernameStatus
+  data class Taken(val message: String = "Username is already taken") : UsernameStatus
+  data class Invalid(val message: String = "3-25 alphanumeric or underscore characters") : UsernameStatus
+}
+
+@Composable
+fun AuthCompleteProfileStepView(
+  verifiedPhone: String,
+  initialName: String,
+  sessionToken: String?,
+  isProcessing: Boolean,
+  errorMessage: String?,
+  onComplete: (name: String, username: String, bio: String, country: String, avatarUrl: String) -> Unit,
+  onBack: () -> Unit,
+) {
+  val context = LocalContext.current
+  val coroutineScope = rememberCoroutineScope()
+
+  var displayName by remember { mutableStateOf(initialName) }
+  val baseHandle = remember(initialName) {
+    initialName.trim().lowercase().replace(" ", "_").filter { it.isLetterOrDigit() || it == '_' }
+  }
+  var usernameInput by remember { mutableStateOf(if (baseHandle.isNotBlank()) "@$baseHandle" else "@") }
+  var bioInput by remember { mutableStateOf("") }
+
+  // Auto-detect country from phone dial code
+  val detectedCountry = remember(verifiedPhone) {
+    RealBackendRepository.countries.firstOrNull { verifiedPhone.startsWith(it.dialCode) }
+      ?: RealBackendRepository.countries.first()
+  }
+  var selectedCountry by remember { mutableStateOf(detectedCountry) }
+  var showCountryDropdown by remember { mutableStateOf(false) }
+
+  // Profile image: device image or preset avatar
+  var selectedImageUri by remember { mutableStateOf<Uri?>(null) }
+  var selectedPresetAvatar by remember { mutableStateOf<AnimeAvatar?>(AnimeAvatarCatalog.avatars.first()) }
+  var showPresetDialog by remember { mutableStateOf(false) }
+  var isUploadingAvatar by remember { mutableStateOf(false) }
+
+  // Photo Picker
+  val photoPickerLauncher = rememberLauncherForActivityResult(
+    contract = ActivityResultContracts.PickVisualMedia(),
+  ) { uri ->
+    if (uri != null) {
+      selectedImageUri = uri
+      selectedPresetAvatar = null
+    }
+  }
+
+  // Real-time server-side username validation
+  var usernameStatus by remember { mutableStateOf<UsernameStatus>(UsernameStatus.Idle) }
+
+  LaunchedEffect(usernameInput) {
+    val clean = usernameInput.removePrefix("@").trim()
+    if (clean.length < 3) {
+      usernameStatus = if (clean.isEmpty()) UsernameStatus.Idle else UsernameStatus.Invalid("At least 3 characters")
+      return@LaunchedEffect
+    }
+    if (clean.length > 25) {
+      usernameStatus = UsernameStatus.Invalid("Max 25 characters")
+      return@LaunchedEffect
+    }
+    if (!clean.all { it.isLetterOrDigit() || it == '_' }) {
+      usernameStatus = UsernameStatus.Invalid("Letters, numbers, and underscores only")
+      return@LaunchedEffect
+    }
+    usernameStatus = UsernameStatus.Checking
+    delay(350)
+    val takenLocally = FirebaseBackendService.isUsernameTaken("@$clean", "")
+    val takenInRepo = RealBackendRepository.registeredAccounts.value.values.any { it.username.equals("@$clean", ignoreCase = true) }
+    val backendCheck = ExternalSmsAuthRepository.checkUsername("@$clean")
+    if (takenLocally || takenInRepo || backendCheck?.available == false) {
+      usernameStatus = UsernameStatus.Taken("Username @$clean is already taken")
+    } else {
+      usernameStatus = UsernameStatus.Available
+    }
+  }
+
+  val isFormValid = displayName.trim().length >= 2 && usernameStatus is UsernameStatus.Available && !isProcessing && !isUploadingAvatar
+
+  Column(
+    modifier = Modifier
+      .fillMaxSize()
+      .padding(horizontal = 24.dp)
+      .verticalScroll(rememberScrollState())
+      .testTag("auth_complete_profile_view"),
+    horizontalAlignment = Alignment.CenterHorizontally,
+  ) {
+    Spacer(modifier = Modifier.height(20.dp))
+
+    // Top Navigation
+    Row(
+      modifier = Modifier.fillMaxWidth(),
+      verticalAlignment = Alignment.CenterVertically,
+    ) {
+      IconButton(
+        onClick = onBack,
+        modifier = Modifier.testTag("complete_profile_back_btn"),
+      ) {
+        Icon(
+          Icons.AutoMirrored.Filled.ArrowBack,
+          contentDescription = "Back",
+          tint = NaturalPrimary,
+        )
+      }
+      Spacer(modifier = Modifier.width(8.dp))
+      Text(
+        text = "Step 2 of 2 • Profile Setup",
+        style = MaterialTheme.typography.labelLarge.copy(
+          color = NaturalPrimary,
+          fontWeight = FontWeight.Bold,
+        ),
+      )
+    }
+
+    Spacer(modifier = Modifier.height(12.dp))
+
+    Text(
+      text = "Complete Your Profile 🌿",
+      style = MaterialTheme.typography.headlineMedium.copy(
+        fontWeight = FontWeight.Bold,
+        color = NaturalPrimary,
+      ),
+      textAlign = TextAlign.Center,
+      modifier = Modifier.testTag("complete_profile_title"),
+    )
+
+    Text(
+      text = "Set up your public identity on Olive. Your phone number is verified and never shown publicly.",
+      style = MaterialTheme.typography.bodySmall.copy(
+        color = NaturalOnSurfaceVariant,
+        textAlign = TextAlign.Center,
+      ),
+      modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp),
+    )
+
+    Spacer(modifier = Modifier.height(16.dp))
+
+    // --- Profile Picture Section ---
+    Box(
+      modifier = Modifier
+        .size(100.dp)
+        .clip(CircleShape)
+        .background(NaturalSecondaryContainer)
+        .border(3.dp, NaturalPrimary, CircleShape)
+        .testTag("profile_avatar_preview"),
+      contentAlignment = Alignment.Center,
+    ) {
+      when {
+        selectedImageUri != null -> {
+          AsyncImage(
+            model = ImageRequest.Builder(LocalContext.current)
+              .data(selectedImageUri)
+              .crossfade(true)
+              .build(),
+            contentDescription = "Profile Picture",
+            contentScale = ContentScale.Crop,
+            modifier = Modifier.fillMaxSize(),
+          )
+        }
+        selectedPresetAvatar != null -> {
+          AsyncImage(
+            model = ImageRequest.Builder(LocalContext.current)
+              .data(selectedPresetAvatar!!.avatarUrl)
+              .crossfade(true)
+              .build(),
+            contentDescription = selectedPresetAvatar!!.name,
+            contentScale = ContentScale.Crop,
+            modifier = Modifier.fillMaxSize(),
+          )
+        }
+        else -> {
+          Icon(
+            Icons.Filled.Person,
+            contentDescription = "Default Avatar",
+            tint = NaturalPrimary,
+            modifier = Modifier.size(54.dp),
+          )
+        }
+      }
+    }
+
+    Spacer(modifier = Modifier.height(10.dp))
+
+    // Image Action Buttons
+    Row(
+      horizontalArrangement = Arrangement.spacedBy(8.dp),
+      verticalAlignment = Alignment.CenterVertically,
+    ) {
+      OutlinedButton(
+        onClick = {
+          photoPickerLauncher.launch(
+            PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly),
+          )
+        },
+        shape = RoundedCornerShape(12.dp),
+        border = androidx.compose.foundation.BorderStroke(1.dp, NaturalPrimary.copy(alpha = 0.5f)),
+        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+        modifier = Modifier.testTag("pick_device_photo_btn"),
+      ) {
+        Icon(Icons.Filled.AddPhotoAlternate, contentDescription = null, modifier = Modifier.size(16.dp), tint = NaturalPrimary)
+        Spacer(modifier = Modifier.width(4.dp))
+        Text("From Device", fontSize = 12.sp, color = NaturalPrimary, fontWeight = FontWeight.SemiBold)
+      }
+
+      OutlinedButton(
+        onClick = { showPresetDialog = true },
+        shape = RoundedCornerShape(12.dp),
+        border = androidx.compose.foundation.BorderStroke(1.dp, NaturalCardBorder),
+        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+        modifier = Modifier.testTag("pick_preset_avatar_btn"),
+      ) {
+        Icon(Icons.Filled.Image, contentDescription = null, modifier = Modifier.size(16.dp), tint = NaturalPrimary)
+        Spacer(modifier = Modifier.width(4.dp))
+        Text("Avatars", fontSize = 12.sp, color = NaturalPrimary, fontWeight = FontWeight.SemiBold)
+      }
+
+      if (selectedImageUri != null || (selectedPresetAvatar != null && selectedPresetAvatar != AnimeAvatarCatalog.avatars.first())) {
+        IconButton(
+          onClick = {
+            selectedImageUri = null
+            selectedPresetAvatar = AnimeAvatarCatalog.avatars.first()
+          },
+          modifier = Modifier.size(36.dp).testTag("remove_avatar_btn"),
+        ) {
+          Icon(Icons.Filled.Delete, contentDescription = "Remove Picture", tint = Color(0xFFC62828), modifier = Modifier.size(20.dp))
+        }
+      }
+    }
+
+    Spacer(modifier = Modifier.height(20.dp))
+
+    // --- Display Name Input ---
+    Column(modifier = Modifier.fillMaxWidth()) {
+      Text(
+        text = "Display Name *",
+        fontWeight = FontWeight.SemiBold,
+        fontSize = 13.sp,
+        color = NaturalPrimary,
+      )
+      Spacer(modifier = Modifier.height(4.dp))
+      OutlinedTextField(
+        value = displayName,
+        onValueChange = { displayName = it },
+        placeholder = { Text("e.g. Maya Lin") },
+        leadingIcon = {
+          Icon(Icons.Filled.Person, contentDescription = null, tint = NaturalPrimary)
+        },
+        singleLine = true,
+        shape = RoundedCornerShape(14.dp),
+        colors = OutlinedTextFieldDefaults.colors(
+          focusedBorderColor = NaturalPrimary,
+          unfocusedBorderColor = NaturalCardBorder,
+          focusedContainerColor = Color.White,
+          unfocusedContainerColor = Color.White,
+        ),
+        modifier = Modifier
+          .fillMaxWidth()
+          .testTag("complete_profile_display_name_input"),
+      )
+    }
+
+    Spacer(modifier = Modifier.height(14.dp))
+
+    // --- Username Input with Real-time Check ---
+    Column(modifier = Modifier.fillMaxWidth()) {
+      Text(
+        text = "Username *",
+        fontWeight = FontWeight.SemiBold,
+        fontSize = 13.sp,
+        color = NaturalPrimary,
+      )
+      Spacer(modifier = Modifier.height(4.dp))
+      OutlinedTextField(
+        value = usernameInput,
+        onValueChange = {
+          val clean = it.filter { char -> char.isLetterOrDigit() || char == '_' || char == '@' }
+          usernameInput = if (clean.startsWith("@")) clean else "@$clean"
+        },
+        placeholder = { Text("@username") },
+        singleLine = true,
+        shape = RoundedCornerShape(14.dp),
+        colors = OutlinedTextFieldDefaults.colors(
+          focusedBorderColor = when (usernameStatus) {
+            is UsernameStatus.Available -> Color(0xFF2E7D32)
+            is UsernameStatus.Taken -> Color(0xFFC62828)
+            else -> NaturalPrimary
+          },
+          unfocusedBorderColor = NaturalCardBorder,
+          focusedContainerColor = Color.White,
+          unfocusedContainerColor = Color.White,
+        ),
+        trailingIcon = {
+          when (usernameStatus) {
+            is UsernameStatus.Checking -> {
+              CircularProgressIndicator(
+                modifier = Modifier.size(18.dp),
+                strokeWidth = 2.dp,
+                color = NaturalPrimary,
+              )
+            }
+            is UsernameStatus.Available -> {
+              Icon(Icons.Filled.Check, contentDescription = "Available", tint = Color(0xFF2E7D32))
+            }
+            is UsernameStatus.Taken -> {
+              Icon(Icons.Filled.Close, contentDescription = "Taken", tint = Color(0xFFC62828))
+            }
+            else -> null
+          }
+        },
+        modifier = Modifier
+          .fillMaxWidth()
+          .testTag("complete_profile_username_input"),
+      )
+
+      Spacer(modifier = Modifier.height(4.dp))
+
+      // Status Indicator
+      when (val st = usernameStatus) {
+        is UsernameStatus.Checking -> {
+          Text(
+            text = "Checking username availability...",
+            fontSize = 11.sp,
+            color = NaturalOnSurfaceVariant,
+          )
+        }
+        is UsernameStatus.Available -> {
+          Text(
+            text = "✓ Username is available",
+            fontSize = 11.sp,
+            fontWeight = FontWeight.SemiBold,
+            color = Color(0xFF2E7D32),
+          )
+        }
+        is UsernameStatus.Taken -> {
+          Text(
+            text = "✕ ${st.message}",
+            fontSize = 11.sp,
+            fontWeight = FontWeight.SemiBold,
+            color = Color(0xFFC62828),
+          )
+        }
+        is UsernameStatus.Invalid -> {
+          Text(
+            text = st.message,
+            fontSize = 11.sp,
+            color = NaturalOnSurfaceVariant,
+          )
+        }
+        UsernameStatus.Idle -> {
+          Text(
+            text = "3-25 alphanumeric characters or underscores",
+            fontSize = 11.sp,
+            color = NaturalOnSurfaceVariant,
+          )
+        }
+      }
+    }
+
+    Spacer(modifier = Modifier.height(14.dp))
+
+    // --- Country Selection ---
+    Column(modifier = Modifier.fillMaxWidth()) {
+      Text(
+        text = "Country",
+        fontWeight = FontWeight.SemiBold,
+        fontSize = 13.sp,
+        color = NaturalPrimary,
+      )
+      Spacer(modifier = Modifier.height(4.dp))
+
+      Box(modifier = Modifier.fillMaxWidth()) {
+        OutlinedButton(
+          onClick = { showCountryDropdown = true },
+          shape = RoundedCornerShape(14.dp),
+          border = androidx.compose.foundation.BorderStroke(1.dp, NaturalCardBorder),
+          colors = ButtonDefaults.outlinedButtonColors(containerColor = Color.White),
+          modifier = Modifier
+            .fillMaxWidth()
+            .height(54.dp)
+            .testTag("complete_profile_country_button"),
+        ) {
+          Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+          ) {
+            Row(
+              verticalAlignment = Alignment.CenterVertically,
+              horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+              Text(selectedCountry.flag, fontSize = 20.sp)
+              Text(
+                text = "${selectedCountry.name} (${selectedCountry.dialCode})",
+                color = NaturalPrimary,
+                fontWeight = FontWeight.Medium,
+              )
+            }
+            Icon(Icons.Filled.ArrowDropDown, contentDescription = null, tint = NaturalPrimary)
+          }
+        }
+
+        DropdownMenu(
+          expanded = showCountryDropdown,
+          onDismissRequest = { showCountryDropdown = false },
+          modifier = Modifier.height(300.dp),
+        ) {
+          RealBackendRepository.countries.forEach { country ->
+            DropdownMenuItem(
+              text = {
+                Text("${country.flag} ${country.name} (${country.dialCode})")
+              },
+              onClick = {
+                selectedCountry = country
+                showCountryDropdown = false
+              },
+            )
+          }
+        }
+      }
+    }
+
+    Spacer(modifier = Modifier.height(14.dp))
+
+    // --- Bio Input (Optional) ---
+    Column(modifier = Modifier.fillMaxWidth()) {
+      Text(
+        text = "Bio (Optional)",
+        fontWeight = FontWeight.SemiBold,
+        fontSize = 13.sp,
+        color = NaturalPrimary,
+      )
+      Spacer(modifier = Modifier.height(4.dp))
+      OutlinedTextField(
+        value = bioInput,
+        onValueChange = { if (it.length <= 160) bioInput = it },
+        placeholder = { Text("Tell friends a little about yourself...") },
+        minLines = 2,
+        maxLines = 3,
+        shape = RoundedCornerShape(14.dp),
+        colors = OutlinedTextFieldDefaults.colors(
+          focusedBorderColor = NaturalPrimary,
+          unfocusedBorderColor = NaturalCardBorder,
+          focusedContainerColor = Color.White,
+          unfocusedContainerColor = Color.White,
+        ),
+        modifier = Modifier
+          .fillMaxWidth()
+          .testTag("complete_profile_bio_input"),
+      )
+    }
+
+    Spacer(modifier = Modifier.height(14.dp))
+
+    // Verified Phone Badge
+    Card(
+      shape = RoundedCornerShape(12.dp),
+      colors = CardDefaults.cardColors(containerColor = NaturalSecondaryContainer.copy(alpha = 0.5f)),
+      border = androidx.compose.foundation.BorderStroke(1.dp, NaturalCardBorder),
+      modifier = Modifier.fillMaxWidth(),
+    ) {
+      Row(
+        modifier = Modifier.padding(12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+      ) {
+        Icon(Icons.Filled.Lock, contentDescription = null, tint = NaturalPrimary, modifier = Modifier.size(16.dp))
+        Text(
+          text = "Phone $verifiedPhone is verified and will not be shared publicly.",
+          style = MaterialTheme.typography.bodySmall.copy(color = NaturalPrimary, fontSize = 11.sp),
+        )
+      }
+    }
+
+    // Error banner
+    if (errorMessage != null) {
+      Spacer(modifier = Modifier.height(10.dp))
+      Card(
+        shape = RoundedCornerShape(12.dp),
+        colors = CardDefaults.cardColors(containerColor = Color(0xFFFFEBEE)),
+        modifier = Modifier.fillMaxWidth(),
+      ) {
+        Row(
+          modifier = Modifier.padding(12.dp),
+          verticalAlignment = Alignment.CenterVertically,
+          horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+          Icon(Icons.Filled.Warning, contentDescription = null, tint = Color(0xFFC62828), modifier = Modifier.size(18.dp))
+          Text(errorMessage, color = Color(0xFFC62828), fontSize = 12.sp)
+        }
+      }
+    }
+
+    Spacer(modifier = Modifier.height(24.dp))
+
+    // Save & Continue Button
+    Button(
+      onClick = {
+        coroutineScope.launch {
+          var avatarUrl = selectedPresetAvatar?.avatarUrl ?: "https://api.dicebear.com/7.x/bottts/png?seed=${usernameInput.removePrefix("@")}"
+          if (selectedImageUri != null) {
+            isUploadingAvatar = true
+            try {
+              val inputStream = context.contentResolver.openInputStream(selectedImageUri!!)
+              val bytes = inputStream?.use { it.readBytes() }
+              if (bytes != null && bytes.isNotEmpty()) {
+                val base64 = Base64.encodeToString(bytes, Base64.NO_WRAP)
+                val dataUri = "data:image/jpeg;base64,$base64"
+                if (!sessionToken.isNullOrBlank()) {
+                  val uploadRes = ExternalSmsAuthRepository.uploadAvatar(sessionToken, dataUri)
+                  if (uploadRes.isSuccess) {
+                    avatarUrl = uploadRes.getOrThrow()
+                  }
+                }
+              }
+            } catch (e: Exception) {
+              // Fallback to preset avatar URL
+            }
+            isUploadingAvatar = false
+          }
+          val cleanUsername = if (usernameInput.startsWith("@")) usernameInput.trim() else "@${usernameInput.trim()}"
+          onComplete(displayName.trim(), cleanUsername, bioInput.trim(), selectedCountry.name, avatarUrl)
+        }
+      },
+      enabled = isFormValid,
+      shape = RoundedCornerShape(16.dp),
+      colors = ButtonDefaults.buttonColors(containerColor = NaturalPrimary),
+      modifier = Modifier
+        .fillMaxWidth()
+        .height(54.dp)
+        .testTag("complete_profile_save_btn"),
+    ) {
+      if (isProcessing || isUploadingAvatar) {
+        Row(
+          horizontalArrangement = Arrangement.spacedBy(8.dp),
+          verticalAlignment = Alignment.CenterVertically,
+        ) {
+          CircularProgressIndicator(
+            modifier = Modifier.size(20.dp),
+            color = Color.White,
+            strokeWidth = 2.dp,
+          )
+          Text(
+            text = if (isUploadingAvatar) "UPLOADING AVATAR..." else "SAVING PROFILE...",
+            fontWeight = FontWeight.Bold,
+            color = Color.White,
+            letterSpacing = 1.sp,
+            fontSize = 14.sp,
+          )
+        }
+      } else {
+        Text(
+          text = "SAVE & CONTINUE",
+          fontWeight = FontWeight.Bold,
+          color = Color.White,
+          letterSpacing = 1.sp,
+          fontSize = 15.sp,
+        )
+      }
+    }
+
+    Spacer(modifier = Modifier.height(30.dp))
+  }
+
+  // Preset Avatar Selection Dialog
+  if (showPresetDialog) {
+    AlertDialog(
+      onDismissRequest = { showPresetDialog = false },
+      title = {
+        Text(
+          "Choose an Avatar Preset",
+          fontWeight = FontWeight.Bold,
+          color = NaturalPrimary,
+        )
+      },
+      text = {
+        Box(modifier = Modifier.height(320.dp)) {
+          LazyVerticalGrid(
+            columns = GridCells.Fixed(3),
+            contentPadding = PaddingValues(8.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+          ) {
+            items(AnimeAvatarCatalog.avatars.take(24)) { avatar ->
+              val isSelected = selectedPresetAvatar?.id == avatar.id
+              Box(
+                modifier = Modifier
+                  .size(80.dp)
+                  .clip(RoundedCornerShape(12.dp))
+                  .background(if (isSelected) NaturalPrimary.copy(alpha = 0.15f) else Color.White)
+                  .border(
+                    width = if (isSelected) 2.dp else 1.dp,
+                    color = if (isSelected) NaturalPrimary else NaturalCardBorder,
+                    shape = RoundedCornerShape(12.dp),
+                  )
+                  .clickable {
+                    selectedPresetAvatar = avatar
+                    selectedImageUri = null
+                    showPresetDialog = false
+                  },
+                contentAlignment = Alignment.Center,
+              ) {
+                AsyncImage(
+                  model = ImageRequest.Builder(LocalContext.current)
+                    .data(avatar.avatarUrl)
+                    .crossfade(true)
+                    .build(),
+                  contentDescription = avatar.name,
+                  contentScale = ContentScale.Crop,
+                  modifier = Modifier.fillMaxSize().clip(RoundedCornerShape(12.dp)),
+                )
+              }
+            }
+          }
+        }
+      },
+      confirmButton = {
+        TextButton(onClick = { showPresetDialog = false }) {
+          Text("Cancel", color = NaturalPrimary)
+        }
+      },
+      shape = RoundedCornerShape(20.dp),
+      containerColor = Color.White,
+    )
   }
 }

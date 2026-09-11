@@ -28,6 +28,7 @@ object SampleData {
   val animeAvatars: List<AnimeAvatar> = RealBackendRepository.animeAvatars
   val countries: List<CountryCode> = RealBackendRepository.countries
   val sampleGifs: List<GifItem> = RealBackendRepository.gifCatalog
+  val gifs: List<GifItem> get() = sampleGifs
   val emojiCategories: Map<String, List<String>> = RealBackendRepository.emojiCategories
 
   // Default fallback user only for unauthenticated state initialization

@@ -33,31 +33,79 @@ object ContactsManager {
 
   /**
    * Normalizes a raw phone number into standard E.164 format (e.g. "+923001234567" or "+15551234567").
+   * Handles Pakistan numbers specifically (03001234567 -> +923001234567), spaces, dashes, parentheses, dots.
    * Returns null if the number is unparseable or invalid.
    */
-  fun normalizePhoneNumber(rawNumber: String, defaultRegion: String = "US"): String? {
-    val clean = rawNumber.trim()
+  fun normalizePhoneNumber(rawNumber: String, defaultRegion: String = "PK"): String? {
+    val clean = rawNumber.replace(Regex("[\\s\\-\\(\\)\\.]"), "").trim()
     if (clean.isBlank()) return null
 
+    // 1. Direct international format starting with '+'
+    if (clean.startsWith("+")) {
+      return try {
+        val parsed = phoneUtil.parse(clean, "")
+        phoneUtil.format(parsed, PhoneNumberFormat.E164)
+      } catch (e: Exception) {
+        val digits = clean.filter { it.isDigit() || it == '+' }
+        if (digits.length in 8..18) digits else null
+      }
+    }
+
+    // 2. Starts with "00" (international call prefix) -> convert to '+'
+    if (clean.startsWith("00")) {
+      val withPlus = "+" + clean.substring(2)
+      return try {
+        val parsed = phoneUtil.parse(withPlus, "")
+        phoneUtil.format(parsed, PhoneNumberFormat.E164)
+      } catch (e: Exception) {
+        val digits = withPlus.filter { it.isDigit() || it == '+' }
+        if (digits.length in 8..18) digits else null
+      }
+    }
+
+    // 3. Local Pakistani mobile number starting with 03xx (e.g. 03001234567 -> +923001234567)
+    if (clean.startsWith("03") && clean.length == 11 && clean.all { it.isDigit() }) {
+      return "+92" + clean.substring(1)
+    }
+
+    // 4. Pakistani number dialed without leading 0 or + (e.g. 923001234567 -> +923001234567)
+    if (clean.startsWith("923") && clean.length == 12 && clean.all { it.isDigit() }) {
+      return "+$clean"
+    }
+
+    // 5. Attempt libphonenumber with user or detected defaultRegion (fallback PK)
     return try {
-      val region = defaultRegion.ifBlank { "US" }.uppercase(Locale.ROOT)
+      val region = defaultRegion.ifBlank { "PK" }.uppercase(Locale.ROOT)
       val parsedNumber = phoneUtil.parse(clean, region)
-      if (phoneUtil.isValidNumber(parsedNumber)) {
+      if (phoneUtil.isValidNumber(parsedNumber) || phoneUtil.isPossibleNumber(parsedNumber)) {
         phoneUtil.format(parsedNumber, PhoneNumberFormat.E164)
       } else {
-        // Attempt formatting even if marked possible/fallback
-        val formatted = phoneUtil.format(parsedNumber, PhoneNumberFormat.E164)
-        if (formatted.startsWith("+") && formatted.length >= 8) formatted else null
+        // Fallback for Pakistan if starting with 0 and length 11
+        if (clean.startsWith("0") && clean.length == 11 && clean.all { it.isDigit() }) {
+          "+92" + clean.substring(1)
+        } else null
       }
     } catch (e: Exception) {
-      // Fallback for manually dialed international numbers with '+'
-      val digitsAndPlus = clean.filter { it.isDigit() || it == '+' }
-      if (digitsAndPlus.startsWith("+") && digitsAndPlus.length in 8..18) {
-        digitsAndPlus
+      if (clean.startsWith("03") && clean.length == 11 && clean.all { it.isDigit() }) {
+        "+92" + clean.substring(1)
+      } else if (clean.startsWith("+") && clean.length in 8..18) {
+        clean
       } else {
         null
       }
     }
+  }
+
+  /**
+   * Masks a phone number for privacy display so raw complete phone numbers are never leaked.
+   * e.g. "+923001234567" -> "+92 300 ••••567"
+   */
+  fun maskPhoneNumber(phoneNumber: String): String {
+    val clean = phoneNumber.trim()
+    if (clean.length < 7) return clean
+    val prefix = clean.take(6)
+    val suffix = clean.takeLast(3)
+    return "$prefix •••• $suffix"
   }
 
   /**
@@ -168,17 +216,26 @@ object ContactsManager {
       // 4. Securely query Firestore ONLY for the numbers in the user's address book
       val contactPhoneNumbers = filteredDeviceContacts.map { it.normalizedPhoneNumber }
       val findUsersResult = FirebaseBackendService.findUsersByPhoneNumbers(contactPhoneNumbers)
-      if (findUsersResult.isFailure) {
-        val error = findUsersResult.exceptionOrNull() ?: Exception("Backend unreachable")
-        return@withContext Result.failure(error)
+      
+      // Merge remote Firestore matched users with local backend accounts (matching only contacts)
+      val remoteMatched = if (findUsersResult.isSuccess) findUsersResult.getOrDefault(emptyList()) else emptyList()
+      val localMatched = RealBackendRepository.registeredAccounts.value.values.filter { user ->
+        user.phone.isNotBlank() && contactPhoneNumbers.contains(user.phone)
       }
-
-      val matchedOliveUsers = findUsersResult.getOrDefault(emptyList())
+      val matchedOliveUsers = (remoteMatched + localMatched).distinctBy { it.id }
         .filter { it.id != currentUserId } // Ensure self is excluded
 
-      // 5. Fetch friendship/request status for the current user from Firestore
+      // 5. Fetch friendship/request status for the current user
       val relationshipsResult = FirebaseBackendService.getRelationshipsForUser(currentUserId)
-      val relationships = relationshipsResult.getOrDefault(com.example.model.UserRelationships())
+      val remoteRel = relationshipsResult.getOrDefault(com.example.model.UserRelationships())
+      val localFriends = RealBackendRepository.getFriendsFor(currentUserId).map { it.id }.toSet()
+      val localIncoming = RealBackendRepository.getPendingRequestsFor(currentUserId).map { it.id }.toSet()
+      val localSent = RealBackendRepository.getSentPendingRequestsFor(currentUserId).toSet()
+
+      val allFriendIds = remoteRel.friendUids + localFriends
+      val allSentIds = remoteRel.sentRequestUids + localSent
+      val allReceivedIds = remoteRel.receivedRequestUids + localIncoming
+      val allBlockedIds = remoteRel.blockedUids
 
       // Map phone -> DeviceContact
       val phoneToDeviceContact = filteredDeviceContacts.associateBy { it.normalizedPhoneNumber }
@@ -197,10 +254,10 @@ object ContactsManager {
         matchedPhoneSet.add(oliveUser.phone)
 
         val status = when {
-          relationships.blockedUids.contains(oliveUser.id) -> ContactRelationshipStatus.BLOCKED
-          relationships.friendUids.contains(oliveUser.id) -> ContactRelationshipStatus.FRIENDS
-          relationships.sentRequestUids.contains(oliveUser.id) -> ContactRelationshipStatus.REQUEST_SENT
-          relationships.receivedRequestUids.contains(oliveUser.id) -> ContactRelationshipStatus.REQUEST_RECEIVED
+          allBlockedIds.contains(oliveUser.id) -> ContactRelationshipStatus.BLOCKED
+          allFriendIds.contains(oliveUser.id) -> ContactRelationshipStatus.FRIENDS
+          allSentIds.contains(oliveUser.id) -> ContactRelationshipStatus.REQUEST_SENT
+          allReceivedIds.contains(oliveUser.id) -> ContactRelationshipStatus.REQUEST_RECEIVED
           else -> ContactRelationshipStatus.NONE
         }
 
@@ -244,13 +301,29 @@ object ContactsManager {
 
   /**
    * Opens Android native SMS/share mechanism to invite an unregistered contact.
-   * Returns true ONLY if the operating system actually launched the sharing mechanism successfully.
+   * Generates application deep link and tracks invitation state.
    */
   fun openNativeInviteShare(
     context: Context,
     contact: DeviceContact,
-  ): Boolean {
-    val inviteMessage = "Hey ${contact.displayName}, let's chat and play games on Olive! Download here: https://olive.chat/download"
+    inviterUserId: String = "",
+  ): Pair<Boolean, com.example.model.InvitationRecord?> {
+    val invitationId = UUID.randomUUID().toString().take(8)
+    val inviteLink = if (inviterUserId.isNotBlank()) {
+      "https://ais-dev-u5kt3b234ljcu7q23osp53-230157807518.asia-southeast1.run.app/invite?ref=$inviterUserId&id=$invitationId"
+    } else {
+      "https://ais-dev-u5kt3b234ljcu7q23osp53-230157807518.asia-southeast1.run.app/invite"
+    }
+    val inviteMessage = "Join me on this app! Connect with me and play games together.\n$inviteLink"
+
+    val record = com.example.model.InvitationRecord(
+      id = invitationId,
+      inviterUserId = inviterUserId,
+      recipientContactName = contact.displayName,
+      inviteLink = inviteLink,
+      createdAt = System.currentTimeMillis(),
+      status = "Sent",
+    )
 
     // 1. Attempt targeted SMS intent directly to contact's phone
     val smsUri = Uri.parse("smsto:${contact.normalizedPhoneNumber}")
@@ -263,7 +336,7 @@ object ContactsManager {
       if (smsIntent.resolveActivity(context.packageManager) != null) {
         context.startActivity(smsIntent)
         Log.i(TAG, "Opened native SMS app for ${contact.normalizedPhoneNumber}")
-        return true
+        return Pair(true, record)
       }
     } catch (e: Exception) {
       Log.w(TAG, "Direct SMS intent failed, falling back to share chooser", e)
@@ -277,15 +350,15 @@ object ContactsManager {
     }
 
     return try {
-      val chooser = Intent.createChooser(shareIntent, "Invite ${contact.displayName} to Olive").apply {
+      val chooser = Intent.createChooser(shareIntent, "Invite ${contact.displayName}").apply {
         addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
       }
       context.startActivity(chooser)
       Log.i(TAG, "Opened system share sheet for ${contact.displayName}")
-      true
+      Pair(true, record)
     } catch (e: Exception) {
       Log.e(TAG, "Could not open system share sheet", e)
-      false
+      Pair(false, null)
     }
   }
 }
