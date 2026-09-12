@@ -1488,6 +1488,10 @@ class OliveViewModel : ViewModel() {
     _uiState.update { it.copy(isDarkTheme = isDark) }
   }
 
+  fun sendSnackBar(message: String) {
+    _uiState.update { it.copy(snackbarMessage = message) }
+  }
+
   fun dismissSnackbar() {
     _uiState.update { it.copy(snackbarMessage = null) }
   }
