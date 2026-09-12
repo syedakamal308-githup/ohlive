@@ -25,6 +25,30 @@ import java.util.concurrent.TimeUnit
 import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
 
+sealed class FirebaseConfigState {
+  data class Valid(val projectId: String, val appId: String, val apiKeyPrefix: String) : FirebaseConfigState()
+  data class PlaceholderDetected(
+    val message: String,
+    val placeholderKey: String,
+    val projectId: String,
+    val requiredPackage: String = "com.aistudio.olive.lounge",
+  ) : FirebaseConfigState()
+  data class Uninitialized(val error: String) : FirebaseConfigState()
+}
+
+data class FirebaseDiagnosticsResult(
+  val timestamp: Long = System.currentTimeMillis(),
+  val isFirebaseInitialized: Boolean,
+  val configState: FirebaseConfigState,
+  val isAuthAccessible: Boolean,
+  val isFirestoreAccessible: Boolean,
+  val currentFirebaseUid: String?,
+  val isNetworkAvailable: Boolean,
+  val firestoreReadTestStatus: String,
+  val firestoreWriteTestStatus: String,
+  val summaryMessage: String,
+)
+
 /**
  * Production Firebase Authentication & Firestore Service for Olive Messenger.
  * Enforces:
@@ -46,6 +70,124 @@ object FirebaseBackendService {
     } catch (e: Exception) {
       Log.e(TAG, "Failed to initialize FirebaseApp", e)
     }
+  }
+
+  fun checkConfigurationStatus(context: Context): FirebaseConfigState {
+    initialize(context)
+    val app = try {
+      FirebaseApp.getInstance()
+    } catch (e: Exception) {
+      return FirebaseConfigState.Uninitialized("Firebase initialization failed: ${e.localizedMessage}")
+    }
+
+    val apiKey = app.options.apiKey
+    val projectId = app.options.projectId
+    val appId = app.options.applicationId
+
+    if (apiKey.isNullOrBlank() ||
+      apiKey == "AIzaSyPlaceholderKeyForOliveFirebaseClient0" ||
+      apiKey.contains("Placeholder", ignoreCase = true)
+    ) {
+      return FirebaseConfigState.PlaceholderDetected(
+        message = "Firebase project configuration missing: 'AIzaSyPlaceholderKeyForOliveFirebaseClient0' placeholder detected in app/google-services.json. Real google-services.json generated from Firebase Console for project 'olive-messenger-prod' and package 'com.aistudio.olive.lounge' is required.",
+        placeholderKey = apiKey ?: "null",
+        projectId = projectId ?: "olive-messenger-prod",
+        requiredPackage = "com.aistudio.olive.lounge",
+      )
+    }
+
+    val prefix = if (apiKey.length > 8) apiKey.take(8) + "..." else "configured"
+    return FirebaseConfigState.Valid(
+      projectId = projectId ?: "olive-messenger-prod",
+      appId = appId ?: "",
+      apiKeyPrefix = prefix,
+    )
+  }
+
+  fun isNetworkAvailable(context: Context): Boolean {
+    val cm = context.getSystemService(Context.CONNECTIVITY_SERVICE) as? android.net.ConnectivityManager ?: return false
+    val network = cm.activeNetwork ?: return false
+    val caps = cm.getNetworkCapabilities(network) ?: return false
+    return caps.hasCapability(android.net.NetworkCapabilities.NET_CAPABILITY_INTERNET)
+  }
+
+  suspend fun runDiagnostics(context: Context): FirebaseDiagnosticsResult = withContext(Dispatchers.IO) {
+    val initialized = try {
+      initialize(context)
+      FirebaseApp.getApps(context).isNotEmpty()
+    } catch (e: Exception) {
+      false
+    }
+
+    val config = checkConfigurationStatus(context)
+    val auth = getAuth()
+    val authAccessible = auth != null
+    val currentUid = auth?.currentUser?.uid
+    val firestore = getFirestore()
+    val firestoreAccessible = firestore != null
+    val networkOnline = isNetworkAvailable(context)
+
+    var readStatus = "Not tested"
+    var writeStatus = "Not tested"
+
+    if (!networkOnline) {
+      readStatus = "Network unavailable: Check internet connection"
+      writeStatus = "Network unavailable: Check internet connection"
+    } else if (config is FirebaseConfigState.PlaceholderDetected) {
+      readStatus = "Firebase project configuration missing: Real google-services.json required"
+      writeStatus = "Firebase project configuration missing: Real google-services.json required"
+    } else if (!firestoreAccessible) {
+      readStatus = "Firestore service unavailable"
+      writeStatus = "Firestore service unavailable"
+    } else if (currentUid == null) {
+      readStatus = "Authentication unavailable: Sign in required to query Firestore (Protected by Security Rules)"
+      writeStatus = "Authentication unavailable: Sign in required to write to Firestore (Protected by Security Rules)"
+    } else {
+      try {
+        firestore!!.collection("users").document(currentUid).get().awaitTask()
+        readStatus = "Connected: Read /users/$currentUid"
+      } catch (e: Exception) {
+        readStatus = if (e.message?.contains("PERMISSION_DENIED", ignoreCase = true) == true) {
+          "Firestore permission denied: Check firestore.rules"
+        } else {
+          "Firestore read error: ${e.localizedMessage}"
+        }
+      }
+
+      try {
+        firestore!!.collection("users").document(currentUid)
+          .set(mapOf("lastSeen" to System.currentTimeMillis()), SetOptions.merge())
+          .awaitTask()
+        writeStatus = "Connected: Wrote heartbeat to /users/$currentUid"
+      } catch (e: Exception) {
+        writeStatus = if (e.message?.contains("PERMISSION_DENIED", ignoreCase = true) == true) {
+          "Firestore permission denied: Check firestore.rules"
+        } else {
+          "Firestore write error: ${e.localizedMessage}"
+        }
+      }
+    }
+
+    val summary = when {
+      !networkOnline -> "Network unavailable: Check device internet connection."
+      config is FirebaseConfigState.PlaceholderDetected -> config.message
+      !initialized -> "Firebase initialization failed."
+      !authAccessible -> "Authentication unavailable."
+      !firestoreAccessible -> "Firestore connection unavailable."
+      else -> "Firebase successfully initialized for project '${(config as? FirebaseConfigState.Valid)?.projectId ?: "olive-messenger-prod"}'."
+    }
+
+    FirebaseDiagnosticsResult(
+      isFirebaseInitialized = initialized,
+      configState = config,
+      isAuthAccessible = authAccessible,
+      isFirestoreAccessible = firestoreAccessible,
+      currentFirebaseUid = currentUid,
+      isNetworkAvailable = networkOnline,
+      firestoreReadTestStatus = readStatus,
+      firestoreWriteTestStatus = writeStatus,
+      summaryMessage = summary,
+    )
   }
 
   fun getAuth(): FirebaseAuth? {
@@ -99,10 +241,28 @@ object FirebaseBackendService {
     resendToken: PhoneAuthProvider.ForceResendingToken? = null,
     callbacks: PhoneOtpCallbacks,
   ) {
+    val config = checkConfigurationStatus(activity)
+    if (config is FirebaseConfigState.PlaceholderDetected) {
+      Log.e(TAG, config.message)
+      callbacks.onVerificationFailed(
+        IllegalStateException(config.message),
+        config.message,
+      )
+      return
+    }
+
+    if (!isNetworkAvailable(activity)) {
+      callbacks.onVerificationFailed(
+        IllegalStateException("Network unavailable"),
+        "Unable to connect to OLIVE server. Please check your internet connection and try again.",
+      )
+      return
+    }
+
     val auth = getAuth()
     if (auth == null) {
       callbacks.onVerificationFailed(
-        IllegalStateException("Firebase Auth not initialized"),
+        IllegalStateException("Authentication unavailable"),
         "Firebase Authentication service is unavailable. Please check your network and configuration.",
       )
       return
@@ -587,6 +747,25 @@ object FirebaseBackendService {
   }
 
   /**
+   * Updates user online presence status in Firestore /users/{uid}.
+   */
+  suspend fun setUserOnlineStatus(userId: String, isOnline: Boolean): Result<Unit> = withContext(Dispatchers.IO) {
+    val firestore = getFirestore() ?: return@withContext Result.failure(IllegalStateException("Firestore is unavailable"))
+    try {
+      val updateData = mapOf(
+        "isOnline" to isOnline,
+        "lastSeen" to if (isOnline) "Active now" else "Recently",
+        "updatedAt" to System.currentTimeMillis(),
+      )
+      firestore.collection("users").document(userId).set(updateData, SetOptions.merge()).awaitTask()
+      Result.success(Unit)
+    } catch (e: Exception) {
+      Log.e(TAG, "Error setting online status for $userId", e)
+      Result.failure(e)
+    }
+  }
+
+  /**
    * Signs out current user from Firebase.
    */
   fun signOut() {
@@ -622,33 +801,44 @@ object FirebaseBackendService {
   private fun userToFirestoreMap(user: User): Map<String, Any?> {
     val now = System.currentTimeMillis()
     return mapOf(
+      // PRD Section 6 exact fields
       "uid" to user.id,
-      "name" to user.name,
+      "phoneNumber" to user.phone,
+      "displayName" to user.name,
       "username" to user.username,
+      "photoUrl" to user.avatarUrl,
+      "country" to user.countryFlag,
+      "createdAt" to now,
+      "lastSeen" to user.lastSeen,
+      "isOnline" to user.isOnline,
+      // Backwards-compatible aliases for existing client models
+      "name" to user.name,
       "phone" to user.phone,
       "countryFlag" to user.countryFlag,
       "avatarUrl" to user.avatarUrl,
       "animeAvatarCategory" to user.animeAvatarCategory,
       "status" to user.status,
-      "isOnline" to user.isOnline,
-      "lastSeen" to user.lastSeen,
       "bio" to user.bio,
       "location" to user.location,
       "qrToken" to user.qrToken,
       "accountState" to user.accountState.name,
-      "createdAt" to now,
       "updatedAt" to now,
     )
   }
 
   fun firestoreDocToUser(data: Map<String, Any?>, id: String): User {
+    val displayName = (data["displayName"] as? String) ?: (data["name"] as? String) ?: "User"
+    val phoneNumber = (data["phoneNumber"] as? String) ?: (data["phone"] as? String) ?: ""
+    val photoUrl = (data["photoUrl"] as? String) ?: (data["avatarUrl"] as? String) ?: AnimeAvatarCatalog.avatars.first().avatarUrl
+    val country = (data["country"] as? String) ?: (data["countryFlag"] as? String) ?: "🌐"
+
     return User(
       id = id,
-      name = (data["name"] as? String) ?: "User",
+      name = displayName,
       username = (data["username"] as? String) ?: "@user",
-      phone = (data["phone"] as? String) ?: "",
-      countryFlag = (data["countryFlag"] as? String) ?: "🌐",
-      avatarUrl = (data["avatarUrl"] as? String) ?: AnimeAvatarCatalog.avatars.first().avatarUrl,
+      phone = phoneNumber,
+      countryFlag = country,
+      avatarUrl = photoUrl,
       animeAvatarCategory = (data["animeAvatarCategory"] as? String) ?: "Anime",
       status = (data["status"] as? String) ?: "Available to chat",
       isOnline = (data["isOnline"] as? Boolean) ?: false,

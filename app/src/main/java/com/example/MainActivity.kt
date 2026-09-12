@@ -68,6 +68,7 @@ class MainActivity : ComponentActivity() {
   override fun onCreate(savedInstanceState: Bundle?) {
     super.onCreate(savedInstanceState)
     enableEdgeToEdge()
+    com.example.data.api.BackendConfig.init(applicationContext)
     com.example.data.FirebaseBackendService.initialize(applicationContext)
     viewModel.initializeSession(SessionManager(this))
     setContent {

@@ -48,6 +48,7 @@ import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.Public
 import androidx.compose.material.icons.filled.Security
 import androidx.compose.material.icons.filled.Shield
+import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Warning
 import com.example.data.api.ExternalSmsAuthRepository
 import androidx.compose.material3.AlertDialog
@@ -166,6 +167,7 @@ fun LoginAndAuthScreen(
 
   var errorMessage by remember { mutableStateOf<String?>(null) }
   var isProcessing by remember { mutableStateOf(false) }
+  var showServerConfigDialog by remember { mutableStateOf(false) }
 
   val fullFormattedPhone = "${selectedCountry.dialCode} ${phoneInput.trim()}"
 
@@ -191,6 +193,7 @@ fun LoginAndAuthScreen(
             otpInput = ""
             currentStep = AuthStep.LOGIN_PHONE
           },
+          onOpenServerSettings = { showServerConfigDialog = true },
         )
       }
 
@@ -236,10 +239,15 @@ fun LoginAndAuthScreen(
           isProcessing = isProcessing,
           buttonText = "SEND OTP",
           processingText = "SENDING...",
+          onOpenServerSettings = { showServerConfigDialog = true },
           onContinue = {
             val cleanDigits = phoneInput.filter { it.isDigit() }
             if (cleanDigits.length < 7 || cleanDigits.length > 15) {
               errorMessage = "Please enter a valid phone number."
+              return@AuthPhoneStepView
+            }
+            if (activity == null) {
+              errorMessage = "Unable to access Android Activity for SMS verification."
               return@AuthPhoneStepView
             }
             errorMessage = null
@@ -253,27 +261,52 @@ fun LoginAndAuthScreen(
                 return@launch
               }
 
-              val otpResult = RealBackendRepository.requestExternalSmsOtp(formattedE164)
-              isProcessing = false
-              when (otpResult) {
-                is OtpRequestResult.CodeSent -> {
-                  otpInput = ""
-                  errorMessage = null
-                  currentStep = AuthStep.REG_OTP
-                }
-                is OtpRequestResult.ProviderNotConfigured -> {
-                  errorMessage = otpResult.message
-                }
-                is OtpRequestResult.RateLimited -> {
-                  errorMessage = otpResult.message
-                }
-                is OtpRequestResult.Error -> {
-                  errorMessage = otpResult.message
-                }
-                else -> {
-                  errorMessage = "Backend connection failed"
-                }
+              val config = FirebaseBackendService.checkConfigurationStatus(activity)
+              if (config is com.example.data.FirebaseConfigState.PlaceholderDetected) {
+                isProcessing = false
+                errorMessage = config.message
+                return@launch
               }
+
+              FirebaseBackendService.sendPhoneOtp(
+                activity = activity,
+                e164PhoneNumber = formattedE164,
+                resendToken = resendToken,
+                callbacks = object : FirebaseBackendService.PhoneOtpCallbacks {
+                  override fun onCodeSent(codeVerificationId: String, token: PhoneAuthProvider.ForceResendingToken) {
+                    isProcessing = false
+                    verificationId = codeVerificationId
+                    resendToken = token
+                    otpInput = ""
+                    errorMessage = null
+                    currentStep = AuthStep.REG_OTP
+                  }
+
+                  override fun onVerificationCompleted(credential: PhoneAuthCredential) {
+                    coroutineScope.launch {
+                      val signInResult = FirebaseBackendService.signInWithCredential(credential)
+                      isProcessing = false
+                      signInResult.fold(
+                        onSuccess = { fbUser ->
+                          verifiedUid = fbUser.uid
+                          verifiedPhone = fbUser.phoneNumber ?: formattedE164
+                          val baseHandle = nameInput.trim().lowercase().replace(" ", "_").filter { it.isLetterOrDigit() || it == '_' }
+                          usernameInput = "@${baseHandle.ifEmpty { "user" }}"
+                          currentStep = AuthStep.COMPLETE_PROFILE
+                        },
+                        onFailure = { error ->
+                          errorMessage = error.localizedMessage ?: "Verification failed"
+                        }
+                      )
+                    }
+                  }
+
+                  override fun onVerificationFailed(exception: Exception, userFriendlyMessage: String) {
+                    isProcessing = false
+                    errorMessage = userFriendlyMessage
+                  }
+                }
+              )
             }
           },
           onBack = { currentStep = AuthStep.REG_NAME },
@@ -298,67 +331,76 @@ fun LoginAndAuthScreen(
             errorMessage = null
             isProcessing = true
             coroutineScope.launch {
-              val result = RealBackendRepository.verifyExternalSmsOtp(
-                e164PhoneNumber = fullFormattedPhone,
+              val signInResult = FirebaseBackendService.verifyOtpAndSignIn(
+                verificationId = verificationId,
                 smsCode = otpInput.trim(),
               )
               isProcessing = false
-              when (result) {
-                is VerifyOtpResult.RegistrationVerified -> {
-                  verifiedUid = result.uid
-                  verifiedPhone = result.phone
-                  verifiedSessionToken = result.sessionToken
-                  val baseHandle = nameInput.trim().lowercase().replace(" ", "_").filter { it.isLetterOrDigit() || it == '_' }
-                  usernameInput = "@${baseHandle.ifEmpty { "user" }}"
-                  currentStep = AuthStep.COMPLETE_PROFILE
+              signInResult.fold(
+                onSuccess = { fbUser ->
+                  verifiedUid = fbUser.uid
+                  val effectivePhone = fbUser.phoneNumber ?: FirebaseBackendService.formatE164(selectedCountry.dialCode, phoneInput)
+                  verifiedPhone = effectivePhone
+                  val existingProfile = FirebaseBackendService.getUserProfile(fbUser.uid)
+                  if (existingProfile != null && existingProfile.accountState == com.example.model.AccountState.ACTIVE) {
+                    val session = AuthSession(
+                      token = "fb_session_${fbUser.uid}_${System.currentTimeMillis()}",
+                      userId = existingProfile.id,
+                    )
+                    onLoginSuccess(existingProfile, session)
+                  } else {
+                    val baseHandle = nameInput.trim().lowercase().replace(" ", "_").filter { it.isLetterOrDigit() || it == '_' }
+                    usernameInput = "@${baseHandle.ifEmpty { "user" }}"
+                    currentStep = AuthStep.COMPLETE_PROFILE
+                  }
+                },
+                onFailure = { error ->
+                  errorMessage = error.localizedMessage ?: "Invalid verification code. Please try again."
                 }
-                is VerifyOtpResult.LoginSuccess -> {
-                  onLoginSuccess(result.user, result.session)
-                }
-                is VerifyOtpResult.InvalidOtp -> {
-                  errorMessage = "Invalid verification code. Please try again."
-                }
-                is VerifyOtpResult.Expired -> {
-                  errorMessage = result.message
-                }
-                is VerifyOtpResult.TooManyAttempts -> {
-                  errorMessage = result.message
-                }
-                is VerifyOtpResult.ProviderNotConfigured -> {
-                  errorMessage = result.message
-                }
-                is VerifyOtpResult.Error -> {
-                  errorMessage = result.message
-                }
-                else -> {
-                  errorMessage = "Invalid verification code. Please try again."
-                }
-              }
+              )
             }
           },
           onResend = {
+            if (activity == null) {
+              errorMessage = "Activity unavailable"
+              return@AuthOtpStepView
+            }
             isProcessing = true
             coroutineScope.launch {
               val formattedE164 = FirebaseBackendService.formatE164(selectedCountry.dialCode, phoneInput)
-              val result = RealBackendRepository.requestExternalSmsOtp(formattedE164)
-              isProcessing = false
-              when (result) {
-                is OtpRequestResult.CodeSent -> {
-                  errorMessage = null
+              FirebaseBackendService.sendPhoneOtp(
+                activity = activity,
+                e164PhoneNumber = formattedE164,
+                resendToken = resendToken,
+                callbacks = object : FirebaseBackendService.PhoneOtpCallbacks {
+                  override fun onCodeSent(codeVerificationId: String, token: PhoneAuthProvider.ForceResendingToken) {
+                    isProcessing = false
+                    verificationId = codeVerificationId
+                    resendToken = token
+                    errorMessage = null
+                  }
+                  override fun onVerificationCompleted(credential: PhoneAuthCredential) {
+                    coroutineScope.launch {
+                      val signInResult = FirebaseBackendService.signInWithCredential(credential)
+                      isProcessing = false
+                      signInResult.fold(
+                        onSuccess = { fbUser ->
+                          verifiedUid = fbUser.uid
+                          verifiedPhone = fbUser.phoneNumber ?: formattedE164
+                          currentStep = AuthStep.COMPLETE_PROFILE
+                        },
+                        onFailure = { error ->
+                          errorMessage = error.localizedMessage ?: "Verification failed"
+                        }
+                      )
+                    }
+                  }
+                  override fun onVerificationFailed(exception: Exception, userFriendlyMessage: String) {
+                    isProcessing = false
+                    errorMessage = userFriendlyMessage
+                  }
                 }
-                is OtpRequestResult.RateLimited -> {
-                  errorMessage = result.message
-                }
-                is OtpRequestResult.ProviderNotConfigured -> {
-                  errorMessage = result.message
-                }
-                is OtpRequestResult.Error -> {
-                  errorMessage = result.message
-                }
-                else -> {
-                  errorMessage = "Unable to send verification SMS."
-                }
-              }
+              )
             }
           },
           onChangePhoneNumber = {
@@ -458,7 +500,7 @@ fun LoginAndAuthScreen(
                 avatarUrl = avatarUrl,
                 country = country,
                 bio = bio,
-                sessionToken = verifiedSessionToken,
+                sessionToken = null,
               )
               isProcessing = false
               when (result) {
@@ -478,13 +520,18 @@ fun LoginAndAuthScreen(
       }
 
       AuthStep.REG_SUCCESS -> {
-        val user = registeredUserResult ?: SampleData.defaultUser
-        AuthRegistrationSuccessView(
-          user = user,
-          onEnterApp = {
-            onLoginSuccess(user, registeredSessionResult)
-          },
-        )
+        val user = registeredUserResult
+        if (user != null) {
+          AuthRegistrationSuccessView(
+            user = user,
+            onEnterApp = {
+              onLoginSuccess(user, registeredSessionResult)
+            },
+          )
+        } else {
+          errorMessage = "Registration data was missing. Please try again."
+          currentStep = AuthStep.REG_PHONE
+        }
       }
 
       AuthStep.LOGIN_PHONE -> {
@@ -503,10 +550,15 @@ fun LoginAndAuthScreen(
           isProcessing = isProcessing,
           buttonText = "CONTINUE",
           processingText = "CHECKING...",
+          onOpenServerSettings = { showServerConfigDialog = true },
           onContinue = {
             val cleanDigits = phoneInput.filter { it.isDigit() }
             if (cleanDigits.length < 7 || cleanDigits.length > 15) {
               errorMessage = "Please enter a valid phone number."
+              return@AuthPhoneStepView
+            }
+            if (activity == null) {
+              errorMessage = "Unable to access Android Activity for SMS verification."
               return@AuthPhoneStepView
             }
             errorMessage = null
@@ -520,27 +572,58 @@ fun LoginAndAuthScreen(
                 return@launch
               }
 
-              val otpResult = RealBackendRepository.requestExternalSmsOtp(formattedE164)
-              isProcessing = false
-              when (otpResult) {
-                is OtpRequestResult.CodeSent -> {
-                  otpInput = ""
-                  errorMessage = null
-                  currentStep = AuthStep.LOGIN_OTP
-                }
-                is OtpRequestResult.ProviderNotConfigured -> {
-                  errorMessage = otpResult.message
-                }
-                is OtpRequestResult.RateLimited -> {
-                  errorMessage = otpResult.message
-                }
-                is OtpRequestResult.Error -> {
-                  errorMessage = otpResult.message
-                }
-                else -> {
-                  errorMessage = "Backend connection failed"
-                }
+              val config = FirebaseBackendService.checkConfigurationStatus(activity)
+              if (config is com.example.data.FirebaseConfigState.PlaceholderDetected) {
+                isProcessing = false
+                errorMessage = config.message
+                return@launch
               }
+
+              FirebaseBackendService.sendPhoneOtp(
+                activity = activity,
+                e164PhoneNumber = formattedE164,
+                resendToken = resendToken,
+                callbacks = object : FirebaseBackendService.PhoneOtpCallbacks {
+                  override fun onCodeSent(codeVerificationId: String, token: PhoneAuthProvider.ForceResendingToken) {
+                    isProcessing = false
+                    verificationId = codeVerificationId
+                    resendToken = token
+                    otpInput = ""
+                    errorMessage = null
+                    currentStep = AuthStep.LOGIN_OTP
+                  }
+                  override fun onVerificationCompleted(credential: PhoneAuthCredential) {
+                    coroutineScope.launch {
+                      val signInResult = FirebaseBackendService.signInWithCredential(credential)
+                      isProcessing = false
+                      signInResult.fold(
+                        onSuccess = { fbUser ->
+                          val profile = FirebaseBackendService.getUserProfile(fbUser.uid)
+                          if (profile != null && profile.accountState == com.example.model.AccountState.ACTIVE) {
+                            FirebaseBackendService.setUserOnlineStatus(profile.id, true)
+                            val session = AuthSession(
+                              token = "fb_session_${fbUser.uid}_${System.currentTimeMillis()}",
+                              userId = profile.id,
+                            )
+                            onLoginSuccess(profile, session)
+                          } else {
+                            verifiedUid = fbUser.uid
+                            verifiedPhone = fbUser.phoneNumber ?: formattedE164
+                            currentStep = AuthStep.COMPLETE_PROFILE
+                          }
+                        },
+                        onFailure = { error ->
+                          errorMessage = error.localizedMessage ?: "Verification failed"
+                        }
+                      )
+                    }
+                  }
+                  override fun onVerificationFailed(exception: Exception, userFriendlyMessage: String) {
+                    isProcessing = false
+                    errorMessage = userFriendlyMessage
+                  }
+                }
+              )
             }
           },
           onBack = { currentStep = AuthStep.WELCOME },
@@ -582,70 +665,84 @@ fun LoginAndAuthScreen(
             errorMessage = null
             isProcessing = true
             coroutineScope.launch {
-              val result = RealBackendRepository.verifyExternalSmsOtp(
-                e164PhoneNumber = fullFormattedPhone,
+              val signInResult = FirebaseBackendService.verifyOtpAndSignIn(
+                verificationId = verificationId,
                 smsCode = otpInput.trim(),
               )
               isProcessing = false
-              when (result) {
-                is VerifyOtpResult.LoginSuccess -> {
-                  onLoginSuccess(result.user, result.session)
+              signInResult.fold(
+                onSuccess = { fbUser ->
+                  val profile = FirebaseBackendService.getUserProfile(fbUser.uid)
+                  if (profile != null && profile.accountState == com.example.model.AccountState.ACTIVE) {
+                    FirebaseBackendService.setUserOnlineStatus(profile.id, true)
+                    val session = AuthSession(
+                      token = "fb_session_${fbUser.uid}_${System.currentTimeMillis()}",
+                      userId = profile.id,
+                    )
+                    onLoginSuccess(profile, session)
+                  } else {
+                    verifiedUid = fbUser.uid
+                    val effectivePhone = fbUser.phoneNumber ?: FirebaseBackendService.formatE164(selectedCountry.dialCode, phoneInput)
+                    verifiedPhone = effectivePhone
+                    currentStep = AuthStep.COMPLETE_PROFILE
+                  }
+                },
+                onFailure = { error ->
+                  errorMessage = error.localizedMessage ?: "Invalid verification code. Please try again."
                 }
-                is VerifyOtpResult.RegistrationVerified -> {
-                  verifiedUid = result.uid
-                  verifiedPhone = result.phone
-                  verifiedSessionToken = result.sessionToken
-                  val baseHandle = nameInput.trim().lowercase().replace(" ", "_").filter { it.isLetterOrDigit() || it == '_' }
-                  usernameInput = "@${baseHandle.ifEmpty { "user" }}"
-                  currentStep = AuthStep.COMPLETE_PROFILE
-                }
-                is VerifyOtpResult.InvalidOtp -> {
-                  errorMessage = "Invalid verification code. Please try again."
-                }
-                is VerifyOtpResult.Expired -> {
-                  errorMessage = result.message
-                }
-                is VerifyOtpResult.TooManyAttempts -> {
-                  errorMessage = result.message
-                }
-                is VerifyOtpResult.ProviderNotConfigured -> {
-                  errorMessage = result.message
-                }
-                is VerifyOtpResult.AccountNotFound -> {
-                  currentStep = AuthStep.LOGIN_ACCOUNT_NOT_FOUND
-                }
-                is VerifyOtpResult.Error -> {
-                  errorMessage = result.message
-                }
-                else -> {
-                  errorMessage = "Invalid verification code. Please try again."
-                }
-              }
+              )
             }
           },
           onResend = {
+            if (activity == null) {
+              errorMessage = "Activity unavailable"
+              return@AuthOtpStepView
+            }
             isProcessing = true
             coroutineScope.launch {
               val formattedE164 = FirebaseBackendService.formatE164(selectedCountry.dialCode, phoneInput)
-              val result = RealBackendRepository.requestExternalSmsOtp(formattedE164)
-              isProcessing = false
-              when (result) {
-                is OtpRequestResult.CodeSent -> {
-                  errorMessage = null
+              FirebaseBackendService.sendPhoneOtp(
+                activity = activity,
+                e164PhoneNumber = formattedE164,
+                resendToken = resendToken,
+                callbacks = object : FirebaseBackendService.PhoneOtpCallbacks {
+                  override fun onCodeSent(codeVerificationId: String, token: PhoneAuthProvider.ForceResendingToken) {
+                    isProcessing = false
+                    verificationId = codeVerificationId
+                    resendToken = token
+                    errorMessage = null
+                  }
+                  override fun onVerificationCompleted(credential: PhoneAuthCredential) {
+                    coroutineScope.launch {
+                      val signInResult = FirebaseBackendService.signInWithCredential(credential)
+                      isProcessing = false
+                      signInResult.fold(
+                        onSuccess = { fbUser ->
+                          val profile = FirebaseBackendService.getUserProfile(fbUser.uid)
+                          if (profile != null && profile.accountState == com.example.model.AccountState.ACTIVE) {
+                            val session = AuthSession(
+                              token = "fb_session_${fbUser.uid}_${System.currentTimeMillis()}",
+                              userId = profile.id,
+                            )
+                            onLoginSuccess(profile, session)
+                          } else {
+                            verifiedUid = fbUser.uid
+                            verifiedPhone = fbUser.phoneNumber ?: formattedE164
+                            currentStep = AuthStep.COMPLETE_PROFILE
+                          }
+                        },
+                        onFailure = { error ->
+                          errorMessage = error.localizedMessage ?: "Verification failed"
+                        }
+                      )
+                    }
+                  }
+                  override fun onVerificationFailed(exception: Exception, userFriendlyMessage: String) {
+                    isProcessing = false
+                    errorMessage = userFriendlyMessage
+                  }
                 }
-                is OtpRequestResult.RateLimited -> {
-                  errorMessage = result.message
-                }
-                is OtpRequestResult.ProviderNotConfigured -> {
-                  errorMessage = result.message
-                }
-                is OtpRequestResult.Error -> {
-                  errorMessage = result.message
-                }
-                else -> {
-                  errorMessage = "Unable to send verification SMS."
-                }
-              }
+              )
             }
           },
           onChangePhoneNumber = {
@@ -657,6 +754,12 @@ fun LoginAndAuthScreen(
         )
       }
     }
+
+    if (showServerConfigDialog) {
+      FirebaseDiagnosticsDialog(
+        onDismiss = { showServerConfigDialog = false },
+      )
+    }
   }
 }
 
@@ -667,16 +770,31 @@ fun LoginAndAuthScreen(
 fun AuthWelcomeView(
   onCreateAccountClick: () -> Unit,
   onLoginClick: () -> Unit,
+  onOpenServerSettings: () -> Unit = {},
 ) {
   Column(
     modifier = Modifier
       .fillMaxSize()
-      .padding(horizontal = 28.dp, vertical = 36.dp)
+      .padding(horizontal = 28.dp, vertical = 24.dp)
       .testTag("auth_welcome_view"),
     horizontalAlignment = Alignment.CenterHorizontally,
     verticalArrangement = Arrangement.SpaceBetween,
   ) {
-    Spacer(modifier = Modifier.height(16.dp))
+    Row(
+      modifier = Modifier.fillMaxWidth(),
+      horizontalArrangement = Arrangement.End,
+    ) {
+      IconButton(
+        onClick = onOpenServerSettings,
+        modifier = Modifier.testTag("server_settings_button"),
+      ) {
+        Icon(
+          imageVector = Icons.Filled.Settings,
+          contentDescription = "Server Settings",
+          tint = NaturalPrimary.copy(alpha = 0.7f),
+        )
+      }
+    }
 
     // Centered Hero Branding
     Column(
@@ -908,6 +1026,7 @@ fun AuthPhoneStepView(
   processingText: String,
   onContinue: () -> Unit,
   onBack: () -> Unit,
+  onOpenServerSettings: (() -> Unit)? = null,
 ) {
   var showCountryPicker by remember { mutableStateOf(false) }
 
@@ -921,18 +1040,33 @@ fun AuthPhoneStepView(
       Row(
         modifier = Modifier.fillMaxWidth(),
         verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.SpaceBetween,
       ) {
-        IconButton(onClick = onBack, modifier = Modifier.testTag("auth_back_button")) {
-          Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back", tint = NaturalPrimary)
+        Row(verticalAlignment = Alignment.CenterVertically) {
+          IconButton(onClick = onBack, modifier = Modifier.testTag("auth_back_button")) {
+            Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back", tint = NaturalPrimary)
+          }
+          Spacer(modifier = Modifier.width(8.dp))
+          Text(
+            text = stepIndicator,
+            style = MaterialTheme.typography.labelMedium.copy(
+              color = NaturalPrimary,
+              fontWeight = FontWeight.Bold,
+            ),
+          )
         }
-        Spacer(modifier = Modifier.width(8.dp))
-        Text(
-          text = stepIndicator,
-          style = MaterialTheme.typography.labelMedium.copy(
-            color = NaturalPrimary,
-            fontWeight = FontWeight.Bold,
-          ),
-        )
+        if (onOpenServerSettings != null) {
+          IconButton(
+            onClick = onOpenServerSettings,
+            modifier = Modifier.testTag("phone_server_settings_button"),
+          ) {
+            Icon(
+              Icons.Filled.Settings,
+              contentDescription = "Server Settings",
+              tint = NaturalPrimary,
+            )
+          }
+        }
       }
 
       Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -1025,17 +1159,34 @@ fun AuthPhoneStepView(
           colors = CardDefaults.cardColors(containerColor = Color(0xFFFDE8E8)),
           modifier = Modifier.fillMaxWidth(),
         ) {
-          Row(
+          Column(
             modifier = Modifier.padding(12.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp),
           ) {
-            Icon(Icons.Filled.Warning, contentDescription = null, tint = Color(0xFFBA1A1A), modifier = Modifier.size(18.dp))
-            Text(
-              text = errorMessage,
-              color = Color(0xFFBA1A1A),
-              style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.Medium),
-            )
+            Row(
+              verticalAlignment = Alignment.CenterVertically,
+              horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+              Icon(Icons.Filled.Warning, contentDescription = null, tint = Color(0xFFBA1A1A), modifier = Modifier.size(18.dp))
+              Text(
+                text = errorMessage,
+                color = Color(0xFFBA1A1A),
+                style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.Medium),
+                modifier = Modifier.weight(1f),
+              )
+            }
+            if (onOpenServerSettings != null && (errorMessage.contains("server", ignoreCase = true) || errorMessage.contains("backend", ignoreCase = true) || errorMessage.contains("unreachable", ignoreCase = true))) {
+              TextButton(
+                onClick = onOpenServerSettings,
+                contentPadding = PaddingValues(0.dp),
+                modifier = Modifier.align(Alignment.End),
+              ) {
+                Text(
+                  text = "Configure Server URL",
+                  style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold, color = NaturalPrimary),
+                )
+              }
+            }
           }
         }
       }
@@ -2452,3 +2603,224 @@ fun AuthCompleteProfileStepView(
     )
   }
 }
+
+/**
+ * Comprehensive Firebase and Backend Diagnostics Dialog (PRD Sections 14 & 22)
+ */
+@Composable
+fun FirebaseDiagnosticsDialog(
+  onDismiss: () -> Unit,
+) {
+  val context = LocalContext.current
+  var isRunning by remember { mutableStateOf(false) }
+  var diagnostics by remember { mutableStateOf<com.example.data.FirebaseDiagnosticsResult?>(null) }
+  val coroutineScope = rememberCoroutineScope()
+
+  LaunchedEffect(Unit) {
+    isRunning = true
+    diagnostics = FirebaseBackendService.runDiagnostics(context)
+    isRunning = false
+  }
+
+  AlertDialog(
+    onDismissRequest = onDismiss,
+    shape = RoundedCornerShape(24.dp),
+    containerColor = Color.White,
+    title = {
+      Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
+      ) {
+        Icon(
+          imageVector = Icons.Filled.Security,
+          contentDescription = null,
+          tint = NaturalPrimary,
+          modifier = Modifier.size(24.dp),
+        )
+        Text(
+          text = "Firebase Backend Diagnostics",
+          style = MaterialTheme.typography.titleMedium.copy(
+            fontWeight = FontWeight.Bold,
+            color = NaturalPrimary,
+          ),
+        )
+      }
+    },
+    text = {
+      Column(
+        modifier = Modifier
+          .fillMaxWidth()
+          .verticalScroll(rememberScrollState()),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+      ) {
+        Text(
+          text = "Real-time health report for OLIVE backend infrastructure and configuration:",
+          style = MaterialTheme.typography.bodySmall.copy(color = NaturalOnSurfaceVariant),
+        )
+
+        // Config Info Card
+        val activeProjectId = try {
+          com.google.firebase.FirebaseApp.getInstance().options.projectId ?: "ohlive-28080"
+        } catch (e: Exception) {
+          "ohlive-28080"
+        }
+        Card(
+          shape = RoundedCornerShape(12.dp),
+          colors = CardDefaults.cardColors(containerColor = NaturalSecondaryContainer.copy(alpha = 0.4f)),
+          modifier = Modifier.fillMaxWidth(),
+        ) {
+          Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Text("Target Package: com.aistudio.olive.lounge", fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
+            Text("Firebase Project: $activeProjectId", fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
+            Text("Config File: app/google-services.json", fontSize = 11.sp, color = NaturalOnSurfaceVariant)
+          }
+        }
+
+        if (isRunning) {
+          Row(
+            modifier = Modifier.fillMaxWidth().padding(vertical = 12.dp),
+            horizontalArrangement = Arrangement.Center,
+            verticalAlignment = Alignment.CenterVertically,
+          ) {
+            CircularProgressIndicator(modifier = Modifier.size(20.dp), strokeWidth = 2.dp, color = NaturalPrimary)
+            Spacer(modifier = Modifier.width(10.dp))
+            Text("Running diagnostics...", fontSize = 12.sp)
+          }
+        } else if (diagnostics != null) {
+          val diag = diagnostics!!
+
+          // Status rows
+          DiagnosticItemRow(
+            label = "Network Connectivity",
+            status = if (diag.isNetworkAvailable) "Online (Active Internet)" else "Offline (No Network)",
+            isSuccess = diag.isNetworkAvailable,
+          )
+
+          DiagnosticItemRow(
+            label = "FirebaseApp Core",
+            status = if (diag.isFirebaseInitialized) "Initialized" else "Initialization Failed",
+            isSuccess = diag.isFirebaseInitialized,
+          )
+
+          DiagnosticItemRow(
+            label = "Firebase Auth Service",
+            status = if (diag.isAuthAccessible) "Available" else "Unavailable",
+            isSuccess = diag.isAuthAccessible,
+          )
+
+          DiagnosticItemRow(
+            label = "Firestore Service",
+            status = if (diag.isFirestoreAccessible) "Available" else "Unavailable",
+            isSuccess = diag.isFirestoreAccessible,
+          )
+
+          DiagnosticItemRow(
+            label = "Firestore Read Test",
+            status = diag.firestoreReadTestStatus,
+            isSuccess = diag.firestoreReadTestStatus.startsWith("OK"),
+          )
+
+          DiagnosticItemRow(
+            label = "Firestore Write Test",
+            status = diag.firestoreWriteTestStatus,
+            isSuccess = diag.firestoreWriteTestStatus.startsWith("OK"),
+          )
+
+          DiagnosticItemRow(
+            label = "google-services.json Status",
+            status = when (diag.configState) {
+              is com.example.data.FirebaseConfigState.Valid -> "Valid configuration (${diag.configState.apiKeyPrefix})"
+              is com.example.data.FirebaseConfigState.PlaceholderDetected -> "Placeholder Key Detected"
+              is com.example.data.FirebaseConfigState.Uninitialized -> "Uninitialized"
+            },
+            isSuccess = diag.configState is com.example.data.FirebaseConfigState.Valid,
+          )
+
+          if (diag.currentFirebaseUid != null) {
+            DiagnosticItemRow(
+              label = "Current Auth UID",
+              status = diag.currentFirebaseUid,
+              isSuccess = true,
+            )
+          }
+
+          // Summary box
+          Card(
+            shape = RoundedCornerShape(10.dp),
+            colors = CardDefaults.cardColors(
+              containerColor = if (diag.configState is com.example.data.FirebaseConfigState.Valid) Color(0xFFE8F5E9) else Color(0xFFFDE8E8)
+            ),
+            modifier = Modifier.fillMaxWidth(),
+          ) {
+            Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+              Text(
+                text = if (diag.configState is com.example.data.FirebaseConfigState.Valid) "Status Overview:" else "Attention Required:",
+                style = MaterialTheme.typography.labelSmall.copy(
+                  fontWeight = FontWeight.Bold,
+                  color = if (diag.configState is com.example.data.FirebaseConfigState.Valid) Color(0xFF2E7D32) else Color(0xFFBA1A1A),
+                ),
+              )
+              Text(
+                text = diag.summaryMessage,
+                fontSize = 11.sp,
+                color = if (diag.configState is com.example.data.FirebaseConfigState.Valid) Color(0xFF1B5E20) else Color(0xFF8C1D18),
+                lineHeight = 15.sp,
+              )
+            }
+          }
+        }
+
+        Button(
+          onClick = {
+            isRunning = true
+            coroutineScope.launch {
+              diagnostics = FirebaseBackendService.runDiagnostics(context)
+              isRunning = false
+            }
+          },
+          enabled = !isRunning,
+          shape = RoundedCornerShape(12.dp),
+          colors = ButtonDefaults.buttonColors(
+            containerColor = NaturalPrimaryContainer,
+            contentColor = NaturalPrimary,
+          ),
+          modifier = Modifier.fillMaxWidth().testTag("rerun_diagnostics_button"),
+        ) {
+          Text("Re-run Diagnostics", fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+        }
+      }
+    },
+    confirmButton = {
+      Button(
+        onClick = onDismiss,
+        shape = RoundedCornerShape(12.dp),
+        colors = ButtonDefaults.buttonColors(containerColor = NaturalPrimary),
+        modifier = Modifier.testTag("dismiss_diagnostics_button"),
+      ) {
+        Text("Close", fontWeight = FontWeight.Bold)
+      }
+    },
+  )
+}
+
+@Composable
+private fun DiagnosticItemRow(
+  label: String,
+  status: String,
+  isSuccess: Boolean,
+) {
+  Row(
+    modifier = Modifier.fillMaxWidth().padding(vertical = 2.dp),
+    horizontalArrangement = Arrangement.SpaceBetween,
+    verticalAlignment = Alignment.CenterVertically,
+  ) {
+    Text(label, fontSize = 11.sp, color = NaturalOnSurfaceVariant, modifier = Modifier.weight(1f))
+    Text(
+      text = status,
+      fontSize = 11.sp,
+      fontWeight = FontWeight.Bold,
+      color = if (isSuccess) Color(0xFF2E7D32) else Color(0xFFBA1A1A),
+    )
+  }
+}
+

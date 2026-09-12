@@ -212,27 +212,10 @@ class OliveViewModel : ViewModel() {
         }
       }
 
-      if (manager.hasValidSession()) {
-        val token = manager.getStoredToken()
-        val userId = manager.getStoredUserId()
-        if (token != null && userId != null) {
-          val user = RealBackendRepository.validateSession(token, userId)
-          if (user != null) {
-            _uiState.update {
-              it.copy(
-                currentUser = user,
-                isLoggedIn = true,
-                currentTab = OliveTab.CHATS,
-              )
-            }
-            startHeartbeat(token)
-            refreshUserData(user.id)
-            return@launch
-          }
-        }
-        manager.clearSession()
-      }
-      _uiState.update { it.copy(isLoggedIn = false) }
+      // Section 5: Authentication Guard - Every protected screen must require a valid Firebase user.
+      // If currentFirebaseUser == null, redirect to Login/Register.
+      manager.clearSession()
+      _uiState.update { it.copy(isLoggedIn = false, currentUser = SampleData.defaultUser) }
     }
   }
 

@@ -1,5 +1,7 @@
 package com.example.data.api
 
+import android.content.Context
+import android.content.SharedPreferences
 import android.util.Log
 import com.example.BuildConfig
 
@@ -14,6 +16,8 @@ import com.example.BuildConfig
 object BackendConfig {
 
   private const val TAG = "BackendConfig"
+  private const val PREFS_NAME = "olive_backend_config"
+  private const val KEY_CUSTOM_URL = "custom_backend_url"
 
   // Standard loopback IP for Android Studio Emulator mapping to host computer
   const val EMULATOR_BASE_URL = "http://10.0.2.2:5001/api/"
@@ -32,6 +36,23 @@ object BackendConfig {
 
   @Volatile
   private var activeBaseUrl: String = resolveInitialBaseUrl()
+
+  private var sharedPreferences: SharedPreferences? = null
+
+  fun init(context: Context) {
+    if (sharedPreferences == null) {
+      val prefs = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+      sharedPreferences = prefs
+      val savedUrl = prefs.getString(KEY_CUSTOM_URL, null)
+      if (!savedUrl.isNullOrBlank()) {
+        val clean = normalizeUrl(savedUrl)
+        if (BuildConfig.DEBUG || !isDisallowedProductionUrl(clean)) {
+          activeBaseUrl = clean
+          Log.i(TAG, "Restored persisted backend URL: $activeBaseUrl")
+        }
+      }
+    }
+  }
 
   private fun resolveInitialBaseUrl(): String {
     // Release / production builds MUST use HTTPS production URL
@@ -56,7 +77,7 @@ object BackendConfig {
    * Updates the API base URL at runtime.
    * If running in production (Release build), rejects localhost / 127.0.0.1 / 10.0.2.2 / non-HTTPS.
    */
-  fun setBaseUrl(newUrl: String) {
+  fun setBaseUrl(newUrl: String, context: Context? = null) {
     val clean = normalizeUrl(newUrl)
     if (!BuildConfig.DEBUG && isDisallowedProductionUrl(clean)) {
       Log.e(TAG, "Security rule enforced: Disallowed URL '$clean' rejected in production. Must use HTTPS external server.")
@@ -64,6 +85,21 @@ object BackendConfig {
     }
     activeBaseUrl = clean
     Log.i(TAG, "API base URL updated to: $activeBaseUrl")
+
+    try {
+      val prefs = sharedPreferences ?: context?.applicationContext?.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+      prefs?.edit()?.putString(KEY_CUSTOM_URL, clean)?.apply()
+    } catch (e: Exception) {
+      Log.w(TAG, "Could not persist backend URL: ${e.message}")
+    }
+  }
+
+  /**
+   * Resets URL back to default.
+   */
+  fun resetToDefault() {
+    activeBaseUrl = resolveInitialBaseUrl()
+    sharedPreferences?.edit()?.remove(KEY_CUSTOM_URL)?.apply()
   }
 
   /**

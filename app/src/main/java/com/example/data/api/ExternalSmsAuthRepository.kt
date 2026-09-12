@@ -102,9 +102,9 @@ object ExternalSmsAuthRepository {
     .build()
 
   private val okHttpClient: OkHttpClient = OkHttpClient.Builder()
-    .connectTimeout(15, TimeUnit.SECONDS)
-    .readTimeout(15, TimeUnit.SECONDS)
-    .writeTimeout(15, TimeUnit.SECONDS)
+    .connectTimeout(4, TimeUnit.SECONDS)
+    .readTimeout(10, TimeUnit.SECONDS)
+    .writeTimeout(10, TimeUnit.SECONDS)
     .addInterceptor { chain ->
       val request = chain.request()
       val url = request.url.toString()
@@ -115,16 +115,16 @@ object ExternalSmsAuthRepository {
         Log.i("OLIVE_NETWORK", "[HTTP RESPONSE] $method $url -> HTTP ${response.code} ${response.message}")
         response
       } catch (e: ConnectException) {
-        Log.e("OLIVE_NETWORK", "[CONNECTION ERROR] Failed to connect to $url: ${e.message}", e)
+        Log.w("OLIVE_NETWORK", "[CONNECTION UNAVAILABLE] Cannot connect to $url: ${e.message}")
         throw e
       } catch (e: SocketTimeoutException) {
-        Log.e("OLIVE_NETWORK", "[TIMEOUT ERROR] Timed out waiting for response from $url: ${e.message}", e)
+        Log.w("OLIVE_NETWORK", "[TIMEOUT] Request timed out for $url: ${e.message}")
         throw e
       } catch (e: UnknownHostException) {
-        Log.e("OLIVE_NETWORK", "[UNKNOWN HOST ERROR] Cannot resolve host for $url: ${e.message}", e)
+        Log.w("OLIVE_NETWORK", "[UNKNOWN HOST] Cannot resolve host for $url: ${e.message}")
         throw e
       } catch (e: Exception) {
-        Log.e("OLIVE_NETWORK", "[NETWORK ERROR] Error during $method $url: ${e.message}", e)
+        Log.w("OLIVE_NETWORK", "[NETWORK ISSUE] Exception during $method $url: ${e.message}")
         throw e
       }
     }
@@ -157,12 +157,17 @@ object ExternalSmsAuthRepository {
    * Health check to verify communication with the backend service.
    * Queries GET /api/health
    */
-  suspend fun checkHealth(): Pair<Boolean, Throwable?> = withContext(Dispatchers.IO) {
-    val baseUrl = ensureCurrentBaseUrl()
+  suspend fun checkHealth(customUrl: String? = null): Pair<Boolean, Throwable?> = withContext(Dispatchers.IO) {
+    val baseUrl = if (!customUrl.isNullOrBlank()) {
+      BackendConfig.normalizeUrl(customUrl)
+    } else {
+      ensureCurrentBaseUrl()
+    }
     val endpoint = "${baseUrl}health"
+    val service = if (!customUrl.isNullOrBlank()) createService(baseUrl) else apiService
     Log.i("OLIVE_NETWORK", "[DIAGNOSTIC] Checking backend health at: $endpoint")
     try {
-      val response = apiService.checkHealth()
+      val response = service.checkHealth()
       val statusCode = response.code()
       Log.i("OLIVE_NETWORK", "[DIAGNOSTIC] GET $endpoint -> HTTP Status: $statusCode")
       if (response.isSuccessful && response.body() != null) {
@@ -172,20 +177,20 @@ object ExternalSmsAuthRepository {
         Pair(ok, null)
       } else {
         val err = response.errorBody()?.string() ?: "Empty body"
-        Log.e("OLIVE_NETWORK", "[DIAGNOSTIC] Health check failed with HTTP $statusCode: $err")
+        Log.w("OLIVE_NETWORK", "[DIAGNOSTIC] Health check failed with HTTP $statusCode: $err")
         Pair(false, RuntimeException("HTTP $statusCode: $err"))
       }
     } catch (e: ConnectException) {
-      Log.e("OLIVE_NETWORK", "[CONNECTION ERROR] Cannot connect to $endpoint (${e.javaClass.simpleName}): ${e.message}", e)
+      Log.w("OLIVE_NETWORK", "[HEALTH CHECK] Backend unreachable at $endpoint: ${e.message}")
       Pair(false, e)
     } catch (e: SocketTimeoutException) {
-      Log.e("OLIVE_NETWORK", "[TIMEOUT ERROR] Health check timed out connecting to $endpoint: ${e.message}", e)
+      Log.w("OLIVE_NETWORK", "[HEALTH CHECK] Health check timed out connecting to $endpoint: ${e.message}")
       Pair(false, e)
     } catch (e: UnknownHostException) {
-      Log.e("OLIVE_NETWORK", "[UNKNOWN HOST ERROR] Cannot resolve host for $endpoint: ${e.message}", e)
+      Log.w("OLIVE_NETWORK", "[HEALTH CHECK] Unknown host for $endpoint: ${e.message}")
       Pair(false, e)
     } catch (e: Exception) {
-      Log.e("OLIVE_NETWORK", "[NETWORK ERROR] Health check error for $endpoint (${e.javaClass.simpleName}): ${e.message}", e)
+      Log.w("OLIVE_NETWORK", "[HEALTH CHECK] Health check error for $endpoint (${e.javaClass.simpleName}): ${e.message}")
       Pair(false, e)
     }
   }
@@ -207,8 +212,13 @@ object ExternalSmsAuthRepository {
     // 1. Health check: make sure app can communicate with backend before sending OTP
     val (isHealthy, healthException) = checkHealth()
     if (!isHealthy) {
-      Log.e("OLIVE_NETWORK", "[DIAGNOSTIC] Health check failed before sending OTP to $baseUrl - aborting with connection error: ${healthException?.message}")
-      return@withContext SendOtpResult.NetworkError("Backend connection failed")
+      Log.w("OLIVE_NETWORK", "[DIAGNOSTIC] Health check failed before sending OTP to $baseUrl: ${healthException?.message}")
+      val detailedMsg = when (healthException) {
+        is ConnectException -> "SMS backend server is unreachable at $baseUrl. Please verify the server is running or configure the server URL."
+        is SocketTimeoutException -> "SMS backend timed out connecting to $baseUrl."
+        else -> "SMS backend connection failed (${healthException?.message ?: "unreachable"})."
+      }
+      return@withContext SendOtpResult.NetworkError(detailedMsg)
     }
 
     val request = SendOtpRequest(phoneNumber = e164PhoneNumber)
@@ -235,7 +245,7 @@ object ExternalSmsAuthRepository {
 
       // Handle HTTP error responses
       val errorBodyString = response.errorBody()?.string() ?: ""
-      Log.e("OLIVE_NETWORK", "[DIAGNOSTIC] POST $endpoint HTTP $statusCode Error Body: $errorBodyString")
+      Log.w("OLIVE_NETWORK", "[DIAGNOSTIC] POST $endpoint HTTP $statusCode Error Body: $errorBodyString")
       val parsedJson = try { JSONObject(errorBodyString) } catch (e: Exception) { null }
       val errorCode = parsedJson?.optString("code") ?: ""
       val errorMsg = parsedJson?.optString("error") ?: "Unable to send verification SMS."
@@ -260,17 +270,17 @@ object ExternalSmsAuthRepository {
         }
       }
     } catch (e: ConnectException) {
-      Log.e("OLIVE_NETWORK", "[CONNECTION ERROR] POST $endpoint failed: ${e.message}", e)
-      SendOtpResult.NetworkError("Backend connection failed")
+      Log.w("OLIVE_NETWORK", "[CONNECTION UNAVAILABLE] POST $endpoint failed: ${e.message}")
+      SendOtpResult.NetworkError("Cannot reach SMS backend at $baseUrl. Verify server is running.")
     } catch (e: SocketTimeoutException) {
-      Log.e("OLIVE_NETWORK", "[TIMEOUT ERROR] POST $endpoint timed out: ${e.message}", e)
-      SendOtpResult.NetworkError("Backend connection failed")
+      Log.w("OLIVE_NETWORK", "[TIMEOUT ERROR] POST $endpoint timed out: ${e.message}")
+      SendOtpResult.NetworkError("SMS backend timed out connecting to $baseUrl")
     } catch (e: UnknownHostException) {
-      Log.e("OLIVE_NETWORK", "[UNKNOWN HOST ERROR] Unknown host for $endpoint: ${e.message}", e)
-      SendOtpResult.NetworkError("Backend connection failed")
+      Log.w("OLIVE_NETWORK", "[UNKNOWN HOST ERROR] Unknown host for $endpoint: ${e.message}")
+      SendOtpResult.NetworkError("SMS backend host unknown: $baseUrl")
     } catch (e: Exception) {
-      Log.e("OLIVE_NETWORK", "[NETWORK ERROR] POST $endpoint error: ${e.message}", e)
-      SendOtpResult.NetworkError("Backend connection failed")
+      Log.w("OLIVE_NETWORK", "[NETWORK ERROR] POST $endpoint error: ${e.message}")
+      SendOtpResult.NetworkError("SMS backend error: ${e.message}")
     }
   }
 
@@ -308,7 +318,7 @@ object ExternalSmsAuthRepository {
 
       // Handle error responses
       val errorBodyString = response.errorBody()?.string() ?: ""
-      Log.e("OLIVE_NETWORK", "[DIAGNOSTIC] POST $endpoint HTTP $statusCode Error Body: $errorBodyString")
+      Log.w("OLIVE_NETWORK", "[DIAGNOSTIC] POST $endpoint HTTP $statusCode Error Body: $errorBodyString")
       val parsedJson = try { JSONObject(errorBodyString) } catch (e: Exception) { null }
       val errorCode = parsedJson?.optString("code") ?: ""
       val errorMsg = parsedJson?.optString("error") ?: "Invalid verification code. Please try again."
@@ -332,17 +342,17 @@ object ExternalSmsAuthRepository {
         }
       }
     } catch (e: ConnectException) {
-      Log.e("OLIVE_NETWORK", "[CONNECTION ERROR] POST $endpoint failed: ${e.message}", e)
-      VerifyOtpResultDto.NetworkError("Backend connection failed")
+      Log.w("OLIVE_NETWORK", "[CONNECTION UNAVAILABLE] POST $endpoint failed: ${e.message}")
+      VerifyOtpResultDto.NetworkError("Cannot reach SMS backend at $baseUrl. Verify server is running.")
     } catch (e: SocketTimeoutException) {
-      Log.e("OLIVE_NETWORK", "[TIMEOUT ERROR] POST $endpoint timed out: ${e.message}", e)
-      VerifyOtpResultDto.NetworkError("Backend connection failed")
+      Log.w("OLIVE_NETWORK", "[TIMEOUT ERROR] POST $endpoint timed out: ${e.message}")
+      VerifyOtpResultDto.NetworkError("SMS backend timed out connecting to $baseUrl")
     } catch (e: UnknownHostException) {
-      Log.e("OLIVE_NETWORK", "[UNKNOWN HOST ERROR] Unknown host for $endpoint: ${e.message}", e)
-      VerifyOtpResultDto.NetworkError("Backend connection failed")
+      Log.w("OLIVE_NETWORK", "[UNKNOWN HOST ERROR] Unknown host for $endpoint: ${e.message}")
+      VerifyOtpResultDto.NetworkError("SMS backend host unknown: $baseUrl")
     } catch (e: Exception) {
-      Log.e("OLIVE_NETWORK", "[NETWORK ERROR] POST $endpoint error: ${e.message}", e)
-      VerifyOtpResultDto.NetworkError("Backend connection failed")
+      Log.w("OLIVE_NETWORK", "[NETWORK ERROR] POST $endpoint error: ${e.message}")
+      VerifyOtpResultDto.NetworkError("SMS backend error: ${e.message}")
     }
   }
 

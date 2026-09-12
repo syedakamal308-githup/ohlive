@@ -280,56 +280,6 @@ fun QrScannerDialog(
           ),
           modifier = Modifier.padding(horizontal = 24.dp),
         )
-
-        // Quick Simulated Scan Actions for Demo & Testing
-        Column(
-          modifier = Modifier
-            .fillMaxWidth()
-            .padding(horizontal = 20.dp),
-          verticalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-          Text(
-            text = "QUICK SIMULATION TARGETS",
-            style = MaterialTheme.typography.labelSmall.copy(
-              color = Color.White.copy(alpha = 0.6f),
-              letterSpacing = 1.sp,
-              fontWeight = FontWeight.Bold,
-            ),
-          )
-
-          Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-          ) {
-            Button(
-              onClick = { onScanResult("olive_room_482913") },
-              shape = RoundedCornerShape(12.dp),
-              colors = ButtonDefaults.buttonColors(
-                containerColor = Color.White.copy(alpha = 0.15f),
-                contentColor = Color.White,
-              ),
-              modifier = Modifier
-                .weight(1f)
-                .testTag("scan_sample_room_button"),
-            ) {
-              Text("Room #482913", fontSize = 12.sp)
-            }
-
-            Button(
-              onClick = { onScanResult("olive_friend_sarah") },
-              shape = RoundedCornerShape(12.dp),
-              colors = ButtonDefaults.buttonColors(
-                containerColor = Color.White.copy(alpha = 0.15f),
-                contentColor = Color.White,
-              ),
-              modifier = Modifier
-                .weight(1f)
-                .testTag("scan_sample_friend_button"),
-            ) {
-              Text("Friend Sarah", fontSize = 12.sp)
-            }
-          }
-        }
       }
     }
   }
