@@ -64,7 +64,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
-import coil.compose.AsyncImage
+import coil.compose.SubcomposeAsyncImage
 import coil.request.ImageRequest
 import com.example.data.AnimeAvatarCatalog
 import com.example.model.AnimeAvatar
@@ -73,13 +73,15 @@ import com.example.ui.theme.NaturalPrimary
 import com.example.ui.theme.NaturalSecondaryContainer
 
 /**
- * 🎌 100 Anime Character Profile Picture Gallery
- * Conforms to Anime Profile Picture PRD:
- * - 100 choices organized by anime series
- * - Search by character or anime
- * - Category filters (Popular, Trending, Series)
- * - Preview modal before confirming: Avatar, Name, Series, [USE THIS AVATAR]
- * - Direct replacement on profile confirmation
+ * 🎌 OLIVE 100 Famous Anime Character Profile Pictures Gallery
+ * Conforms strictly to PRD:
+ * - Exactly 100 characters from 14 famous anime series
+ * - Clean 4-column scrollable grid layout on phone
+ * - Square avatar cards with character image, name, and series
+ * - Search by character name or anime series
+ * - Series filter chips: All, Naruto, One Piece, Dragon Ball, Demon Slayer, etc.
+ * - Circular avatar preview modal before confirmation
+ * - Confirmation: "Set as Profile Picture"
  */
 @Composable
 fun AnimeAvatarGalleryDialog(
@@ -89,11 +91,11 @@ fun AnimeAvatarGalleryDialog(
   modifier: Modifier = Modifier,
 ) {
   var searchQuery by remember { mutableStateOf("") }
-  var selectedCategory by remember { mutableStateOf("⭐ Popular") }
+  var selectedSeries by remember { mutableStateOf("All") }
   var previewAvatar by remember { mutableStateOf<AnimeAvatar?>(null) }
 
-  val filteredAvatars = remember(searchQuery, selectedCategory) {
-    AnimeAvatarCatalog.search(searchQuery, selectedCategory)
+  val filteredAvatars = remember(searchQuery, selectedSeries) {
+    AnimeAvatarCatalog.search(searchQuery, selectedSeries)
   }
 
   Dialog(
@@ -111,13 +113,13 @@ fun AnimeAvatarGalleryDialog(
         Column(
           modifier = Modifier
             .fillMaxSize()
-            .padding(top = 16.dp, bottom = 12.dp),
+            .padding(top = 12.dp, bottom = 8.dp),
         ) {
           // Top Header Bar
           Row(
             modifier = Modifier
               .fillMaxWidth()
-              .padding(horizontal = 16.dp, vertical = 4.dp),
+              .padding(horizontal = 12.dp, vertical = 4.dp),
             verticalAlignment = Alignment.CenterVertically,
           ) {
             IconButton(
@@ -133,15 +135,19 @@ fun AnimeAvatarGalleryDialog(
 
             Column(modifier = Modifier.weight(1f)) {
               Text(
-                text = "Choose Anime Avatar 🎌",
+                text = "Anime Characters 🎌",
                 style = MaterialTheme.typography.titleLarge.copy(
                   fontWeight = FontWeight.Bold,
                   color = NaturalPrimary,
+                  fontSize = 20.sp,
                 ),
               )
               Text(
-                text = "100 curated anime character choices",
-                style = MaterialTheme.typography.labelMedium.copy(color = Color(0xFF5E605B)),
+                text = "100 Famous Anime Character PFPs",
+                style = MaterialTheme.typography.labelMedium.copy(
+                  color = Color(0xFF5E605B),
+                  fontSize = 12.sp,
+                ),
               )
             }
 
@@ -154,7 +160,7 @@ fun AnimeAvatarGalleryDialog(
           OutlinedTextField(
             value = searchQuery,
             onValueChange = { searchQuery = it },
-            placeholder = { Text("Search character or anime (e.g. Gojo, Luffy)...") },
+            placeholder = { Text("Search Anime Characters (e.g. Gojo, Luffy)...", fontSize = 13.sp) },
             leadingIcon = {
               Icon(Icons.Filled.Search, contentDescription = null, tint = NaturalPrimary)
             },
@@ -175,21 +181,27 @@ fun AnimeAvatarGalleryDialog(
             ),
             modifier = Modifier
               .fillMaxWidth()
-              .padding(horizontal = 16.dp, vertical = 8.dp)
+              .padding(horizontal = 14.dp, vertical = 6.dp)
               .testTag("avatar_search_input"),
           )
 
-          // Category Chips
+          // Series Filter Chips
           LazyRow(
-            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 4.dp),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            contentPadding = PaddingValues(horizontal = 14.dp, vertical = 2.dp),
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
           ) {
-            items(AnimeAvatarCatalog.seriesList) { series ->
-              val isSelected = selectedCategory == series
+            items(AnimeAvatarCatalog.seriesFilters) { series ->
+              val isSelected = selectedSeries == series
               FilterChip(
                 selected = isSelected,
-                onClick = { selectedCategory = series },
-                label = { Text(series, fontSize = 12.sp, fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Normal) },
+                onClick = { selectedSeries = series },
+                label = {
+                  Text(
+                    series,
+                    fontSize = 11.sp,
+                    fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Normal,
+                  )
+                },
                 colors = FilterChipDefaults.filterChipColors(
                   selectedContainerColor = NaturalPrimary,
                   selectedLabelColor = Color.White,
@@ -205,27 +217,46 @@ fun AnimeAvatarGalleryDialog(
             }
           }
 
-          // Counter indicator
-          Text(
-            text = "${filteredAvatars.size} characters found",
-            style = MaterialTheme.typography.labelSmall.copy(color = Color(0xFF7A7C75)),
-            modifier = Modifier.padding(horizontal = 20.dp, vertical = 4.dp),
-          )
+          // Counter / Subtitle Indicator
+          Row(
+            modifier = Modifier
+              .fillMaxWidth()
+              .padding(horizontal = 16.dp, vertical = 4.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+          ) {
+            Text(
+              text = "${filteredAvatars.size} of 100 characters",
+              style = MaterialTheme.typography.labelSmall.copy(
+                color = Color(0xFF7A7C75),
+                fontWeight = FontWeight.Medium,
+              ),
+            )
+            if (selectedSeries != "All") {
+              Text(
+                text = "Filter: $selectedSeries",
+                style = MaterialTheme.typography.labelSmall.copy(
+                  color = NaturalPrimary,
+                  fontWeight = FontWeight.Bold,
+                ),
+              )
+            }
+          }
 
-          // Grid of Avatars
+          // 4-Column Grid of Anime Characters (PRD Recommended Layout)
           LazyVerticalGrid(
-            columns = GridCells.Fixed(3),
-            contentPadding = PaddingValues(16.dp),
-            horizontalArrangement = Arrangement.spacedBy(12.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
+            columns = GridCells.Fixed(4),
+            contentPadding = PaddingValues(10.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
             modifier = Modifier
               .weight(1f)
               .testTag("avatar_gallery_grid"),
           ) {
             items(filteredAvatars, key = { it.id }) { avatar ->
-              val isCurrent = currentAvatar?.name == avatar.name
+              val isCurrent = currentAvatar?.id == avatar.id || currentAvatar?.name == avatar.name
               Card(
-                shape = RoundedCornerShape(18.dp),
+                shape = RoundedCornerShape(14.dp),
                 colors = CardDefaults.cardColors(containerColor = Color.White),
                 border = androidx.compose.foundation.BorderStroke(
                   width = if (isCurrent) 2.dp else 1.dp,
@@ -239,23 +270,25 @@ fun AnimeAvatarGalleryDialog(
                 Column(
                   modifier = Modifier
                     .fillMaxWidth()
-                    .padding(10.dp),
+                    .padding(6.dp),
                   horizontalAlignment = Alignment.CenterHorizontally,
-                  verticalArrangement = Arrangement.spacedBy(6.dp),
+                  verticalArrangement = Arrangement.spacedBy(4.dp),
                 ) {
+                  // Square Avatar Portrait with Circular Character Crop
                   Box(
                     modifier = Modifier
-                      .size(72.dp)
-                      .clip(CircleShape)
+                      .fillMaxWidth()
+                      .aspectRatio(1f)
+                      .clip(RoundedCornerShape(10.dp))
                       .background(NaturalSecondaryContainer)
                       .border(
                         1.5.dp,
-                        if (isCurrent) NaturalPrimary else Color(avatar.accentColorHex),
-                        CircleShape,
+                        if (isCurrent) NaturalPrimary else Color(avatar.accentColorHex).copy(alpha = 0.6f),
+                        RoundedCornerShape(10.dp),
                       ),
                     contentAlignment = Alignment.Center,
                   ) {
-                    AsyncImage(
+                    SubcomposeAsyncImage(
                       model = ImageRequest.Builder(LocalContext.current)
                         .data(avatar.avatarUrl)
                         .crossfade(true)
@@ -263,26 +296,68 @@ fun AnimeAvatarGalleryDialog(
                       contentDescription = avatar.name,
                       contentScale = ContentScale.Crop,
                       modifier = Modifier.fillMaxSize(),
+                      loading = {
+                        Box(
+                          modifier = Modifier
+                            .fillMaxSize()
+                            .background(Color(avatar.accentColorHex).copy(alpha = 0.15f)),
+                          contentAlignment = Alignment.Center,
+                        ) {
+                          Text(avatar.emoji, fontSize = 22.sp)
+                        }
+                      },
+                      error = {
+                        Box(
+                          modifier = Modifier
+                            .fillMaxSize()
+                            .background(Color(avatar.accentColorHex).copy(alpha = 0.20f)),
+                          contentAlignment = Alignment.Center,
+                        ) {
+                          Text(avatar.emoji, fontSize = 22.sp)
+                        }
+                      },
                     )
+
+                    // Small indicator badge if this is currently active PFP
+                    if (isCurrent) {
+                      Box(
+                        modifier = Modifier
+                          .size(16.dp)
+                          .align(Alignment.TopEnd)
+                          .background(NaturalPrimary, CircleShape),
+                        contentAlignment = Alignment.Center,
+                      ) {
+                        Icon(
+                          Icons.Filled.Check,
+                          contentDescription = "Active",
+                          tint = Color.White,
+                          modifier = Modifier.size(11.dp),
+                        )
+                      }
+                    }
                   }
 
+                  // Character Name (1-2 lines, compact)
                   Text(
                     text = avatar.name,
                     style = MaterialTheme.typography.bodySmall.copy(
                       fontWeight = FontWeight.Bold,
-                      fontSize = 11.sp,
+                      fontSize = 10.sp,
                       color = NaturalPrimary,
+                      lineHeight = 12.sp,
                     ),
                     textAlign = TextAlign.Center,
-                    maxLines = 1,
+                    maxLines = 2,
                     overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.height(24.dp),
                   )
 
+                  // Anime Series Name
                   Text(
                     text = avatar.series,
                     style = MaterialTheme.typography.labelSmall.copy(
                       color = Color(0xFF7A7C75),
-                      fontSize = 9.sp,
+                      fontSize = 8.5.sp,
                     ),
                     textAlign = TextAlign.Center,
                     maxLines = 1,
@@ -292,9 +367,32 @@ fun AnimeAvatarGalleryDialog(
               }
             }
           }
+
+          // Licensing / Rights & Attribution Footnote (Copyright Compliance)
+          Surface(
+            color = NaturalSecondaryContainer.copy(alpha = 0.6f),
+            shape = RoundedCornerShape(10.dp),
+            modifier = Modifier
+              .fillMaxWidth()
+              .padding(horizontal = 12.dp, vertical = 4.dp),
+          ) {
+            Row(
+              modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+              verticalAlignment = Alignment.CenterVertically,
+            ) {
+              Text(
+                text = "⚖️ Artwork Notice: Stylized avatars inspired by anime series. All trademarks and character designs belong to their respective copyright holders.",
+                style = MaterialTheme.typography.labelSmall.copy(
+                  fontSize = 9.5.sp,
+                  color = Color(0xFF5E605B),
+                  lineHeight = 12.sp,
+                ),
+              )
+            }
+          }
         }
 
-        // Preview Overlay (PRD Section 7)
+        // Preview & Confirmation Modal (PRD Preview Flow)
         AnimatedVisibility(
           visible = previewAvatar != null,
           enter = fadeIn(),
@@ -304,15 +402,15 @@ fun AnimeAvatarGalleryDialog(
             Box(
               modifier = Modifier
                 .fillMaxSize()
-                .background(Color.Black.copy(alpha = 0.5f))
+                .background(Color.Black.copy(alpha = 0.55f))
                 .clickable { previewAvatar = null }
-                .padding(24.dp),
+                .padding(20.dp),
               contentAlignment = Alignment.Center,
             ) {
               Card(
                 shape = RoundedCornerShape(26.dp),
                 colors = CardDefaults.cardColors(containerColor = Color.White),
-                elevation = CardDefaults.cardElevation(defaultElevation = 8.dp),
+                elevation = CardDefaults.cardElevation(defaultElevation = 10.dp),
                 modifier = Modifier
                   .fillMaxWidth(0.92f)
                   .clickable(enabled = false) {}
@@ -323,38 +421,120 @@ fun AnimeAvatarGalleryDialog(
                     .fillMaxWidth()
                     .padding(24.dp),
                   horizontalAlignment = Alignment.CenterHorizontally,
-                  verticalArrangement = Arrangement.spacedBy(14.dp),
+                  verticalArrangement = Arrangement.spacedBy(16.dp),
                 ) {
                   Text(
-                    text = "Avatar Preview",
+                    text = "Profile Picture Preview",
                     style = MaterialTheme.typography.titleMedium.copy(
                       fontWeight = FontWeight.Bold,
                       color = NaturalPrimary,
                     ),
                   )
 
-                  Box(
-                    modifier = Modifier
-                      .size(130.dp)
-                      .clip(CircleShape)
-                      .background(NaturalSecondaryContainer)
-                      .border(3.dp, Color(avatar.accentColorHex), CircleShape),
-                    contentAlignment = Alignment.Center,
+                  // Square PFP Portrait Preview with Circular In-App Crop Badge
+                  Row(
+                    horizontalArrangement = Arrangement.Center,
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier.fillMaxWidth(),
                   ) {
-                    AsyncImage(
-                      model = ImageRequest.Builder(LocalContext.current)
-                        .data(avatar.avatarUrl)
-                        .crossfade(true)
-                        .build(),
-                      contentDescription = avatar.name,
-                      contentScale = ContentScale.Crop,
-                      modifier = Modifier.fillMaxSize(),
-                    )
+                    // 1. Full Square Anime PFP (Reference Style)
+                    Column(
+                      horizontalAlignment = Alignment.CenterHorizontally,
+                      verticalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                      Box(
+                        modifier = Modifier
+                          .size(120.dp)
+                          .clip(RoundedCornerShape(16.dp))
+                          .background(NaturalSecondaryContainer)
+                          .border(3.dp, Color(avatar.accentColorHex), RoundedCornerShape(16.dp)),
+                        contentAlignment = Alignment.Center,
+                      ) {
+                        SubcomposeAsyncImage(
+                          model = ImageRequest.Builder(LocalContext.current)
+                            .data(avatar.avatarUrl)
+                            .crossfade(true)
+                            .build(),
+                          contentDescription = avatar.name,
+                          contentScale = ContentScale.Crop,
+                          modifier = Modifier.fillMaxSize(),
+                          loading = {
+                            Box(
+                              modifier = Modifier
+                                .fillMaxSize()
+                                .background(Color(avatar.accentColorHex).copy(alpha = 0.15f)),
+                              contentAlignment = Alignment.Center,
+                            ) {
+                              Text(avatar.emoji, fontSize = 38.sp)
+                            }
+                          },
+                          error = {
+                            Box(
+                              modifier = Modifier
+                                .fillMaxSize()
+                                .background(Color(avatar.accentColorHex).copy(alpha = 0.20f)),
+                              contentAlignment = Alignment.Center,
+                            ) {
+                              Text(avatar.emoji, fontSize = 38.sp)
+                            }
+                          },
+                        )
+                      }
+                      Text("Square PFP", fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = NaturalPrimary)
+                    }
+
+                    Spacer(modifier = Modifier.width(20.dp))
+
+                    // 2. Circular Profile Crop (Chat / Call preview)
+                    Column(
+                      horizontalAlignment = Alignment.CenterHorizontally,
+                      verticalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                      Box(
+                        modifier = Modifier
+                          .size(80.dp)
+                          .clip(CircleShape)
+                          .background(NaturalSecondaryContainer)
+                          .border(2.5.dp, Color(avatar.accentColorHex), CircleShape),
+                        contentAlignment = Alignment.Center,
+                      ) {
+                        SubcomposeAsyncImage(
+                          model = ImageRequest.Builder(LocalContext.current)
+                            .data(avatar.avatarUrl)
+                            .crossfade(true)
+                            .build(),
+                          contentDescription = avatar.name,
+                          contentScale = ContentScale.Crop,
+                          modifier = Modifier.fillMaxSize(),
+                          loading = {
+                            Box(
+                              modifier = Modifier
+                                .fillMaxSize()
+                                .background(Color(avatar.accentColorHex).copy(alpha = 0.15f)),
+                              contentAlignment = Alignment.Center,
+                            ) {
+                              Text(avatar.emoji, fontSize = 28.sp)
+                            }
+                          },
+                          error = {
+                            Box(
+                              modifier = Modifier
+                                .fillMaxSize()
+                                .background(Color(avatar.accentColorHex).copy(alpha = 0.20f)),
+                              contentAlignment = Alignment.Center,
+                            ) {
+                              Text(avatar.emoji, fontSize = 28.sp)
+                            }
+                          },
+                        )
+                      }
+                      Text("Circle View", fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = Color(0xFF5E605B))
+                    }
                   }
 
                   Column(horizontalAlignment = Alignment.CenterHorizontally) {
                     Text(
-                      text = avatar.name,
+                      text = "${avatar.name} ${avatar.emoji}",
                       style = MaterialTheme.typography.titleLarge.copy(
                         fontWeight = FontWeight.Bold,
                         color = NaturalPrimary,
@@ -362,16 +542,27 @@ fun AnimeAvatarGalleryDialog(
                       textAlign = TextAlign.Center,
                     )
                     Text(
-                      text = "${avatar.series} • ${avatar.category}",
+                      text = avatar.series,
                       style = MaterialTheme.typography.bodyMedium.copy(
                         color = Color(0xFF5E605B),
+                        fontWeight = FontWeight.SemiBold,
                       ),
                       textAlign = TextAlign.Center,
+                    )
+                    Text(
+                      text = "ID: ${avatar.id}",
+                      style = MaterialTheme.typography.labelSmall.copy(
+                        color = Color(0xFF9E9E9E),
+                        fontSize = 10.sp,
+                      ),
+                      textAlign = TextAlign.Center,
+                      modifier = Modifier.padding(top = 2.dp),
                     )
                   }
 
                   Spacer(modifier = Modifier.height(4.dp))
 
+                  // Primary Action: "Set as Profile Picture" (PRD Requirement)
                   Button(
                     onClick = {
                       onAvatarSelected(avatar)
@@ -383,11 +574,11 @@ fun AnimeAvatarGalleryDialog(
                     modifier = Modifier
                       .fillMaxWidth()
                       .height(48.dp)
-                      .testTag("use_this_avatar_button"),
+                      .testTag("set_as_profile_picture_button"),
                   ) {
                     Icon(Icons.Filled.Check, contentDescription = null, modifier = Modifier.size(18.dp))
                     Spacer(modifier = Modifier.width(8.dp))
-                    Text("USE THIS AVATAR", fontWeight = FontWeight.Bold)
+                    Text("Set as Profile Picture", fontWeight = FontWeight.Bold, fontSize = 15.sp)
                   }
 
                   OutlinedButton(
@@ -395,7 +586,7 @@ fun AnimeAvatarGalleryDialog(
                     shape = RoundedCornerShape(14.dp),
                     modifier = Modifier.fillMaxWidth(),
                   ) {
-                    Text("Back to Gallery", color = NaturalPrimary)
+                    Text("Cancel", color = NaturalPrimary)
                   }
                 }
               }

@@ -1,6 +1,6 @@
 {
   "name": "OLIVE",
-  "description": "Private contact chatting app with strict authentication gate, real phone verification OTP flow, anime avatars, mutual contact security, voice calls, and games.",
+  "description": "Private contact chatting app with real persistent registration, 100 famous anime character profile pictures, mutual contact security, voice calls, and games.",
   "requestFramePermissions": [],
   "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
 }

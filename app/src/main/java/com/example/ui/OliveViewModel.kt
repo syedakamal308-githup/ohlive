@@ -3,6 +3,7 @@ package com.example.ui
 import android.Manifest
 import android.content.Context
 import android.content.pm.PackageManager
+import android.util.Log
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
@@ -189,42 +190,43 @@ class OliveViewModel : ViewModel() {
 
   fun initializeSession(manager: SessionManager) {
     sessionManager = manager
+    val persistentUsers = manager.getAllRegisteredUsers()
+    RealBackendRepository.initPersistentRegistry(persistentUsers)
     viewModelScope.launch {
-      val currentFirebaseUser = FirebaseBackendService.getCurrentUser()
-      if (currentFirebaseUser != null) {
-        val firestoreProfile = FirebaseBackendService.getUserProfile(currentFirebaseUser.uid)
-        if (firestoreProfile != null && firestoreProfile.accountState == AccountState.ACTIVE) {
-          val session = AuthSession(
-            token = "fb_session_${currentFirebaseUser.uid}",
-            userId = firestoreProfile.id,
-          )
-          manager.saveSession(session.token, session.userId, session.expiresAtMillis)
+      if (manager.hasValidSession()) {
+        val storedUser = manager.getStoredUser()
+        if (storedUser != null && storedUser.accountState == AccountState.ACTIVE) {
+          Log.i("OLIVE_AUTH", "SESSION_RESTORED: userId=${storedUser.id}, phone=${storedUser.phone}, name=${storedUser.name}")
+          RealBackendRepository.registerAccount(storedUser)
           _uiState.update {
             it.copy(
-              currentUser = firestoreProfile,
+              currentUser = storedUser,
               isLoggedIn = true,
               currentTab = OliveTab.CHATS,
             )
           }
-          startHeartbeat(session.token)
-          refreshUserData(firestoreProfile.id)
+          refreshUserData(storedUser.id)
           return@launch
         }
       }
 
-      // Section 5: Authentication Guard - Every protected screen must require a valid Firebase user.
-      // If currentFirebaseUser == null, redirect to Login/Register.
-      manager.clearSession()
+      // No valid session on device: show Registration screen
       _uiState.update { it.copy(isLoggedIn = false, currentUser = SampleData.defaultUser) }
     }
   }
 
   // --- Auth Flow ---
   fun handleLoginSuccess(user: User, session: AuthSession? = null) {
-    if (session != null) {
-      sessionManager?.saveSession(session.token, session.userId, session.expiresAtMillis)
-      startHeartbeat(session.token)
-    }
+    val sess = session ?: AuthSession(
+      token = "session_${user.id}_${System.currentTimeMillis()}",
+      userId = user.id,
+      expiresAtMillis = System.currentTimeMillis() + 365L * 24 * 60 * 60 * 1000L,
+    )
+    sessionManager?.saveSession(sess.token, sess.userId, sess.expiresAtMillis)
+    sessionManager?.saveUser(user)
+    RealBackendRepository.registerAccount(user)
+    startHeartbeat(sess.token)
+
     _uiState.update {
       it.copy(
         currentUser = user,
@@ -234,6 +236,31 @@ class OliveViewModel : ViewModel() {
       )
     }
     refreshUserData(user.id)
+  }
+
+  fun deleteAccount() {
+    heartbeatJob?.cancel()
+    val currentUserId = _uiState.value.currentUser.id
+    val currentToken = sessionManager?.getStoredToken()
+    RealBackendRepository.terminateSession(currentToken, currentUserId)
+    RealBackendRepository.deleteAccount(currentUserId)
+    sessionManager?.deleteAccountData()
+    _uiState.update {
+      it.copy(
+        currentUser = SampleData.defaultUser,
+        isLoggedIn = false,
+        activeLiveRoom = null,
+        activeChatUser = null,
+        activeGameType = null,
+        friends = emptyList(),
+        besties = emptyList(),
+        pendingContacts = emptyList(),
+        pendingRequests = emptyList(),
+        chats = emptyMap(),
+        rooms = emptyList(),
+        snackbarMessage = "Account deleted permanently",
+      )
+    }
   }
 
   fun logout() {
@@ -493,13 +520,22 @@ class OliveViewModel : ViewModel() {
    */
   fun searchUserByPhone(inputPhone: String) {
     val currentUserId = _uiState.value.currentUser.id
-    val result = RealBackendRepository.searchByPhone(currentUserId, inputPhone)
-    _uiState.update {
-      it.copy(
-        phoneSearchQuery = inputPhone,
-        phoneSearchResult = result,
-        phoneSearchNotFound = result == null,
-      )
+    viewModelScope.launch {
+      var result = RealBackendRepository.searchByPhone(currentUserId, inputPhone)
+      if (result == null) {
+        val firestoreUser = FirebaseBackendService.getUserByPhone(inputPhone)
+        if (firestoreUser != null && firestoreUser.id != currentUserId) {
+          RealBackendRepository.registerAccount(firestoreUser)
+          result = firestoreUser
+        }
+      }
+      _uiState.update {
+        it.copy(
+          phoneSearchQuery = inputPhone,
+          phoneSearchResult = result,
+          phoneSearchNotFound = result == null,
+        )
+      }
     }
   }
 
@@ -516,20 +552,49 @@ class OliveViewModel : ViewModel() {
     refreshUserData(currentUserId)
   }
 
+  fun startChatWithFoundUser(targetUser: User) {
+    val currentUserId = _uiState.value.currentUser.id
+    RealBackendRepository.authorizeChatBetween(currentUserId, targetUser.id)
+    val messages = RealBackendRepository.getMessagesForConversation(currentUserId, targetUser.id)
+    _uiState.update {
+      val updatedChats = it.chats.toMutableMap()
+      updatedChats[targetUser.id] = messages
+      it.copy(
+        isPhoneSearchOpen = false,
+        phoneSearchResult = null,
+        activeChatUser = targetUser,
+        currentTab = OliveTab.CHATS,
+        selectedUserDetail = null,
+        activeGameType = null,
+        chats = updatedChats,
+        snackbarMessage = "Chat started with ${targetUser.name}! 💬",
+      )
+    }
+    refreshUserData(currentUserId)
+  }
+
   fun addFriendByInput(input: String) {
     val clean = input.trim()
     val currentUserId = _uiState.value.currentUser.id
 
     // Check if input is phone number
     if (clean.any { it.isDigit() }) {
-      val found = RealBackendRepository.searchByPhone(currentUserId, clean)
-      if (found != null) {
-        sendFriendRequestFromSearch(found)
-        return
-      } else {
-        _uiState.update { it.copy(snackbarMessage = "No account found for this phone number.") }
-        return
+      viewModelScope.launch {
+        var found = RealBackendRepository.searchByPhone(currentUserId, clean)
+        if (found == null) {
+          val firestoreUser = FirebaseBackendService.getUserByPhone(clean)
+          if (firestoreUser != null && firestoreUser.id != currentUserId) {
+            RealBackendRepository.registerAccount(firestoreUser)
+            found = firestoreUser
+          }
+        }
+        if (found != null) {
+          sendFriendRequestFromSearch(found)
+        } else {
+          _uiState.update { it.copy(snackbarMessage = "No account found for this phone number.") }
+        }
       }
+      return
     }
 
     // Check by username
@@ -1306,7 +1371,10 @@ class OliveViewModel : ViewModel() {
     val current = _uiState.value.currentUser
     val updated = current.copy(
       avatarUrl = avatar.avatarUrl,
-      animeAvatarCategory = avatar.category,
+      animeAvatarCategory = avatar.series,
+      profilePfpId = avatar.id,
+      profilePfpName = avatar.name,
+      profilePfpSeries = avatar.series,
     )
     RealBackendRepository.updateUserProfile(
       userId = current.id,
@@ -1315,10 +1383,13 @@ class OliveViewModel : ViewModel() {
       avatar = avatar,
       privacySettings = current.privacySettings,
     )
+    viewModelScope.launch {
+      FirebaseBackendService.saveUserProfile(updated)
+    }
     _uiState.update { state ->
       state.copy(
         currentUser = updated,
-        snackbarMessage = "Changed anime persona to ${avatar.name} (${avatar.category})! 🌸",
+        snackbarMessage = "Profile picture updated to ${avatar.name} (${avatar.series})! ✨",
       )
     }
   }
@@ -1413,29 +1484,6 @@ class OliveViewModel : ViewModel() {
         currentUser = updated,
         privacySettings = privacy,
         snackbarMessage = "Privacy settings updated",
-      )
-    }
-  }
-
-  fun deleteAccount() {
-    val current = _uiState.value.currentUser
-    val token = sessionManager?.getStoredToken()
-    RealBackendRepository.terminateSession(token, current.id)
-    RealBackendRepository.deleteAccount(current.id)
-    sessionManager?.clearSession()
-    _uiState.update {
-      it.copy(
-        currentUser = SampleData.defaultUser,
-        isLoggedIn = false,
-        activeLiveRoom = null,
-        activeChatUser = null,
-        activeGameType = null,
-        friends = emptyList(),
-        besties = emptyList(),
-        pendingContacts = emptyList(),
-        chats = emptyMap(),
-        rooms = emptyList(),
-        snackbarMessage = "Your account has been deleted.",
       )
     }
   }

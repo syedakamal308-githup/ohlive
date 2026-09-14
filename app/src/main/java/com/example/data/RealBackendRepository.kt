@@ -399,15 +399,15 @@ object RealBackendRepository {
       isSavedContact = false,
     )
 
-    // Save profile into real Firestore collection /users/{uid} when Firestore is active
-    if (FirebaseBackendService.getFirestore() != null) {
-      val saveResult = FirebaseBackendService.saveUserProfile(newUser)
-      if (saveResult.isFailure) {
-        return CompleteRegistrationResult.Error(
-          saveResult.exceptionOrNull()?.localizedMessage
-            ?: "Failed to save profile to Firestore. Please check your connection."
-        )
+    // Save profile into real Firestore collection /users/{uid} when Firestore is active (non-blocking)
+    try {
+      if (FirebaseBackendService.getFirestore() != null) {
+        kotlinx.coroutines.withTimeoutOrNull(2500L) {
+          FirebaseBackendService.saveUserProfile(newUser)
+        }
       }
+    } catch (e: Exception) {
+      android.util.Log.w("OLIVE_AUTH", "Non-blocking Firestore sync: ${e.localizedMessage}")
     }
 
     _registeredAccounts.update { it + (uid to newUser) }
@@ -482,6 +482,37 @@ object RealBackendRepository {
     _registeredAccounts.update { it + (user.id to user) }
   }
 
+  fun initPersistentRegistry(users: List<User>) {
+    if (users.isNotEmpty()) {
+      _registeredAccounts.update { current ->
+        val merged = current.toMutableMap()
+        for (u in users) {
+          if (!merged.containsKey(u.id)) {
+            merged[u.id] = u
+          }
+        }
+        merged
+      }
+    }
+  }
+
+  fun authorizeChatBetween(userIdA: String, userIdB: String) {
+    if (userIdA == userIdB) return
+    val pair = if (userIdA < userIdB) Pair(userIdA, userIdB) else Pair(userIdB, userIdA)
+    _friendships.update { it + (pair to RelationshipLevel.FRIEND) }
+    val userA = _registeredAccounts.value[userIdA]
+    val userB = _registeredAccounts.value[userIdB]
+    if (userA != null && userB != null) {
+      val phoneA = normalizePhone(userA.phone)
+      val phoneB = normalizePhone(userB.phone)
+      _savedPhoneContacts.update { map ->
+        val listA = (map[userIdA] ?: emptySet()) + phoneB
+        val listB = (map[userIdB] ?: emptySet()) + phoneA
+        map + (userIdA to listA) + (userIdB to listB)
+      }
+    }
+  }
+
   // Update user profile details via real backend API
   suspend fun updateUserProfileReal(
     userId: String,
@@ -514,12 +545,16 @@ object RealBackendRepository {
     var updated: User? = null
     _registeredAccounts.update { accounts ->
       val user = accounts[userId] ?: return@update accounts
+      val matchedPfp = AnimeAvatarCatalog.avatars.firstOrNull { it.avatarUrl == avatarUrl }
       updated = user.copy(
         name = displayName.trim(),
         username = if (username.startsWith("@")) username.trim() else "@${username.trim()}",
         bio = bio.trim(),
         country = country,
         avatarUrl = avatarUrl,
+        profilePfpId = matchedPfp?.id ?: user.profilePfpId,
+        profilePfpName = matchedPfp?.name ?: user.profilePfpName,
+        profilePfpSeries = matchedPfp?.series ?: user.profilePfpSeries,
         updatedAt = System.currentTimeMillis(),
       )
       accounts + (userId to updated!!)
@@ -527,18 +562,15 @@ object RealBackendRepository {
     return if (updated != null) Result.success(updated!!) else Result.failure(Exception("User not found."))
   }
 
-  // Search registered users
+  // Search registered users (by name, username, or phone number)
   suspend fun searchRegisteredUsers(query: String, sessionToken: String?): List<User> {
-    if (!sessionToken.isNullOrBlank()) {
-      val remoteResults = ExternalSmsAuthRepository.searchUsers(sessionToken, query)
-      if (remoteResults.isNotEmpty()) {
-        return remoteResults
-      }
-    }
     val clean = query.trim().lowercase().removePrefix("@")
+    val digits = query.filter { it.isDigit() }
     return _registeredAccounts.value.values.filter { user ->
+      val userDigits = user.phone.filter { it.isDigit() }
       user.name.lowercase().contains(clean) ||
-        user.username.lowercase().removePrefix("@").contains(clean)
+        user.username.lowercase().removePrefix("@").contains(clean) ||
+        (digits.length >= 5 && (userDigits.contains(digits) || digits.contains(userDigits)))
     }
   }
 
@@ -556,7 +588,10 @@ object RealBackendRepository {
         username = username,
         bio = bio,
         avatarUrl = avatar.avatarUrl,
-        animeAvatarCategory = avatar.category,
+        animeAvatarCategory = avatar.series,
+        profilePfpId = avatar.id,
+        profilePfpName = avatar.name,
+        profilePfpSeries = avatar.series,
         privacySettings = privacySettings,
       )
       accounts + (userId to updated)
@@ -719,6 +754,18 @@ object RealBackendRepository {
     return _contactsPermissionGranted.value[userId] ?: true
   }
 
+  fun findAccountByPhone(rawPhone: String): User? {
+    val clean = normalizePhone(rawPhone)
+    val cleanDigits = rawPhone.filter { it.isDigit() }
+    if (clean.length < 5 && cleanDigits.length < 7) return null
+    return _registeredAccounts.value.values.firstOrNull { user ->
+      val userClean = normalizePhone(user.phone)
+      val userDigits = user.phone.filter { it.isDigit() }
+      userClean == clean ||
+        (cleanDigits.length >= 7 && (userDigits.endsWith(cleanDigits) || cleanDigits.endsWith(userDigits)))
+    }
+  }
+
   /**
    * PRD Section 3: Find Someone Using Phone Number
    * Strictly returns registered user matching phone number, respecting privacy settings.
@@ -727,10 +774,15 @@ object RealBackendRepository {
    */
   fun searchByPhone(currentUserId: String, inputPhone: String): User? {
     val cleanInput = normalizePhone(inputPhone)
-    if (cleanInput.length < 5) return null
+    val inputDigits = inputPhone.filter { it.isDigit() }
+    if (cleanInput.length < 5 && inputDigits.length < 7) return null
 
-    val match = _registeredAccounts.value.values.firstOrNull {
-      normalizePhone(it.phone) == cleanInput && it.id != currentUserId
+    val match = _registeredAccounts.value.values.firstOrNull { user ->
+      if (user.id == currentUserId) return@firstOrNull false
+      val userClean = normalizePhone(user.phone)
+      val userDigits = user.phone.filter { it.isDigit() }
+      userClean == cleanInput ||
+        (inputDigits.length >= 7 && (userDigits.endsWith(inputDigits) || inputDigits.endsWith(userDigits)))
     } ?: return null
 
     // Check privacy option: Who can find me using my phone number?

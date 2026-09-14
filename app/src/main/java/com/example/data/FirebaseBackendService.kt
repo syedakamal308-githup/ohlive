@@ -353,17 +353,189 @@ object FirebaseBackendService {
     }
 
   /**
+   * Registers a user with 1-step simple registration (PRD Sections 1 & 5).
+   * Validates phone number format, checks for uniqueness, creates user document in Firestore /users/{userId}.
+   * NO OTP, NO SMS, NO Firebase Phone Auth required.
+   */
+  suspend fun registerSimpleUser(
+    phoneNumber: String,
+    displayName: String,
+    username: String? = null,
+    avatarUrl: String? = null,
+  ): Result<User> = withContext(Dispatchers.IO) {
+    val firestore = getFirestore() ?: return@withContext Result.failure(
+      IllegalStateException("Database service unavailable. Please check your internet connection.")
+    )
+
+    val cleanPhone = phoneNumber.trim()
+    val cleanName = displayName.trim()
+    val cleanDigits = cleanPhone.filter { it.isDigit() }
+    if (cleanDigits.length < 5) {
+      return@withContext Result.failure(IllegalArgumentException("Please enter a valid phone number (at least 5 digits)."))
+    }
+    if (cleanName.isBlank()) {
+      return@withContext Result.failure(IllegalArgumentException("Please enter your display name."))
+    }
+
+    try {
+      // 1. Check if phone number is already registered in Firestore
+      val existingByPhone = getUserByPhone(cleanPhone)
+      if (existingByPhone != null) {
+        return@withContext Result.failure(
+          IllegalStateException("This phone number is already registered on OLIVE.")
+        )
+      }
+
+      // 2. Generate permanent unique User ID
+      val uid = "user_${System.currentTimeMillis()}_${cleanDigits.takeLast(4)}"
+      val baseHandle = if (!username.isNullOrBlank()) {
+        val raw = username.trim().removePrefix("@")
+        if (raw.isNotEmpty()) raw else cleanName.lowercase().filter { it.isLetterOrDigit() || it == '_' }
+      } else {
+        cleanName.lowercase().filter { it.isLetterOrDigit() || it == '_' }
+      }
+      val finalUsername = "@${baseHandle.ifEmpty { "user" }}"
+      val chosenAvatar = avatarUrl ?: AnimeAvatarCatalog.avatars.first().avatarUrl
+
+      val newUser = User(
+        id = uid,
+        name = cleanName,
+        username = finalUsername,
+        phone = cleanPhone,
+        avatarUrl = chosenAvatar,
+        isOnline = true,
+        lastSeen = "Active now",
+        accountState = com.example.model.AccountState.ACTIVE,
+        createdAt = System.currentTimeMillis(),
+        updatedAt = System.currentTimeMillis(),
+      )
+
+      // 3. Save to Firestore /users/{uid}
+      val saveResult = saveUserProfile(newUser)
+      if (saveResult.isFailure) {
+        return@withContext Result.failure(saveResult.exceptionOrNull() ?: Exception("Failed to save profile"))
+      }
+
+      // Also register in RealBackendRepository for synchronized local state
+      RealBackendRepository.registerAccount(newUser)
+
+      Log.i(TAG, "User registered successfully: UID $uid, Phone $cleanPhone, Name $cleanName")
+      Result.success(newUser)
+    } catch (e: Exception) {
+      Log.e(TAG, "Error in registerSimpleUser", e)
+      Result.failure(e)
+    }
+  }
+
+  /**
+   * Finds a registered user by phone number from Firestore /users (PRD Section 6).
+   */
+  suspend fun getUserByPhone(rawPhone: String): User? = withContext(Dispatchers.IO) {
+    val firestore = getFirestore() ?: return@withContext null
+    val targetDigits = rawPhone.filter { it.isDigit() }
+    if (targetDigits.length < 5) return@withContext null
+
+    try {
+      // Direct query on phoneNumber field
+      val q1 = firestore.collection("users")
+        .whereEqualTo("phoneNumber", rawPhone.trim())
+        .limit(1)
+        .get()
+        .awaitTask()
+      if (!q1.isEmpty) {
+        val doc = q1.documents.first()
+        val data = doc.data
+        if (data != null) return@withContext firestoreDocToUser(data, doc.id)
+      }
+
+      // Direct query on phone field
+      val q2 = firestore.collection("users")
+        .whereEqualTo("phone", rawPhone.trim())
+        .limit(1)
+        .get()
+        .awaitTask()
+      if (!q2.isEmpty) {
+        val doc = q2.documents.first()
+        val data = doc.data
+        if (data != null) return@withContext firestoreDocToUser(data, doc.id)
+      }
+
+      // Query all users and match normalized phone digits
+      val allUsers = firestore.collection("users").limit(150).get().awaitTask()
+      for (doc in allUsers.documents) {
+        val data = doc.data ?: continue
+        val p1 = ((data["phoneNumber"] as? String) ?: (data["phone"] as? String) ?: "").filter { it.isDigit() }
+        if (p1.isNotEmpty() && (p1 == targetDigits || p1.endsWith(targetDigits) || targetDigits.endsWith(p1))) {
+          return@withContext firestoreDocToUser(data, doc.id)
+        }
+      }
+      null
+    } catch (e: Exception) {
+      Log.e(TAG, "Error finding user by phone $rawPhone", e)
+      null
+    }
+  }
+
+  /**
+   * Permanently deletes a user's account and associated data (PRD Section 15).
+   * 1. Deletes user document from Firestore /users/{userId}.
+   * 2. Deletes their friendships.
+   * 3. Deletes their friend requests.
+   * The phone number becomes available for a new registration.
+   */
+  suspend fun deleteUserAccount(userId: String): Result<Unit> = withContext(Dispatchers.IO) {
+    val firestore = getFirestore() ?: return@withContext Result.failure(
+      IllegalStateException("Firestore unavailable")
+    )
+    try {
+      // 1. Delete user profile from Firestore /users/{userId}
+      firestore.collection("users").document(userId).delete().awaitTask()
+
+      // 2. Delete friendships involving this user
+      val friendshipsSnapshot = firestore.collection("friendships")
+        .whereArrayContains("users", userId)
+        .get()
+        .awaitTask()
+      for (doc in friendshipsSnapshot.documents) {
+        doc.reference.delete()
+      }
+
+      // 3. Delete friend requests involving this user
+      val sentReqs = firestore.collection("friend_requests")
+        .whereEqualTo("senderId", userId)
+        .get()
+        .awaitTask()
+      for (doc in sentReqs.documents) {
+        doc.reference.delete()
+      }
+
+      val recvReqs = firestore.collection("friend_requests")
+        .whereEqualTo("receiverId", userId)
+        .get()
+        .awaitTask()
+      for (doc in recvReqs.documents) {
+        doc.reference.delete()
+      }
+
+      // Clear from RealBackendRepository local cache
+      RealBackendRepository.deleteAccount(userId)
+
+      Log.i(TAG, "Account permanently deleted for $userId")
+      Result.success(Unit)
+    } catch (e: Exception) {
+      Log.e(TAG, "Error deleting user account $userId", e)
+      Result.failure(e)
+    }
+  }
+
+  /**
    * Checks whether a phone number is registered in Firestore /users.
    */
   suspend fun isPhoneRegistered(e164Phone: String): Boolean = withContext(Dispatchers.IO) {
     val firestore = getFirestore() ?: return@withContext false
     try {
-      val snapshot = firestore.collection("users")
-        .whereEqualTo("phone", e164Phone)
-        .limit(1)
-        .get()
-        .awaitTask()
-      !snapshot.isEmpty
+      val user = getUserByPhone(e164Phone)
+      user != null
     } catch (e: Exception) {
       Log.e(TAG, "Error checking phone registration for $e164Phone", e)
       false
@@ -817,6 +989,9 @@ object FirebaseBackendService {
       "countryFlag" to user.countryFlag,
       "avatarUrl" to user.avatarUrl,
       "animeAvatarCategory" to user.animeAvatarCategory,
+      "profilePfpId" to user.profilePfpId,
+      "profilePfpName" to user.profilePfpName,
+      "profilePfpSeries" to user.profilePfpSeries,
       "status" to user.status,
       "bio" to user.bio,
       "location" to user.location,
@@ -840,6 +1015,9 @@ object FirebaseBackendService {
       countryFlag = country,
       avatarUrl = photoUrl,
       animeAvatarCategory = (data["animeAvatarCategory"] as? String) ?: "Anime",
+      profilePfpId = (data["profilePfpId"] as? String) ?: "",
+      profilePfpName = (data["profilePfpName"] as? String) ?: "",
+      profilePfpSeries = (data["profilePfpSeries"] as? String) ?: "",
       status = (data["status"] as? String) ?: "Available to chat",
       isOnline = (data["isOnline"] as? Boolean) ?: false,
       lastSeen = (data["lastSeen"] as? String) ?: "Active recently",

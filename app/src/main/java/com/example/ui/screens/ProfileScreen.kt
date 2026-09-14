@@ -221,16 +221,31 @@ fun ProfileScreen(
               color = NaturalPrimaryContainer,
               modifier = Modifier.padding(top = 4.dp),
             ) {
+              val currentPfp = AnimeAvatarCatalog.getAvatarForUser(user)
               Text(
-                text = "Persona: ${user.animeAvatarCategory} Anime Style",
-                fontSize = 11.sp,
+                text = "PFP: ${currentPfp.name} • ${currentPfp.series} ${currentPfp.emoji}",
+                fontSize = 12.sp,
                 fontWeight = FontWeight.Bold,
                 color = NaturalPrimary,
-                modifier = Modifier.padding(horizontal = 10.dp, vertical = 3.dp),
+                modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp),
               )
             }
 
-            Spacer(modifier = Modifier.height(4.dp))
+            Spacer(modifier = Modifier.height(2.dp))
+
+            // Dedicated Change PFP Button (PRD: Profile -> Change PFP -> Anime Characters)
+            OutlinedButton(
+              onClick = { showAvatarPicker = true },
+              shape = RoundedCornerShape(12.dp),
+              colors = ButtonDefaults.outlinedButtonColors(contentColor = NaturalPrimary),
+              modifier = Modifier
+                .padding(vertical = 2.dp)
+                .testTag("profile_change_pfp_button"),
+            ) {
+              Text("Change PFP • 100 Anime Characters 🎌", fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+            }
+
+            Spacer(modifier = Modifier.height(2.dp))
 
             // Real User Account Info (Part 2: Immutable UID & masked phone)
             Row(
@@ -557,7 +572,7 @@ fun ProfileScreen(
   // 100 Anime Avatar Gallery Modal (PRD Anime Avatar Gallery)
   if (showAvatarPicker) {
     com.example.ui.components.AnimeAvatarGalleryDialog(
-      currentAvatar = null,
+      currentAvatar = AnimeAvatarCatalog.getAvatarForUser(user),
       onDismiss = { showAvatarPicker = false },
       onAvatarSelected = { avatar ->
         onUpdateAvatar(avatar)
@@ -1424,46 +1439,16 @@ fun EditProfileDialog(
     },
   )
 
-  // Preset avatar selection dialog
+  // Preset avatar selection dialog (100 Anime Avatars)
   if (showPresetDialog) {
-    AlertDialog(
-      onDismissRequest = { showPresetDialog = false },
-      title = { Text("Choose Avatar Preset", fontWeight = FontWeight.Bold, color = NaturalPrimary) },
-      text = {
-        Box(modifier = Modifier.height(280.dp)) {
-          LazyVerticalGrid(
-            columns = GridCells.Fixed(3),
-            contentPadding = PaddingValues(4.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-          ) {
-            items(AnimeAvatarCatalog.avatars.take(24)) { av ->
-              Box(
-                modifier = Modifier
-                  .size(72.dp)
-                  .clip(RoundedCornerShape(10.dp))
-                  .border(1.dp, NaturalCardBorder, RoundedCornerShape(10.dp))
-                  .clickable {
-                    currentAvatarUrl = av.avatarUrl
-                    selectedImageUri = null
-                    showPresetDialog = false
-                  },
-              ) {
-                AsyncImage(
-                  model = ImageRequest.Builder(LocalContext.current).data(av.avatarUrl).crossfade(true).build(),
-                  contentDescription = av.name,
-                  contentScale = ContentScale.Crop,
-                  modifier = Modifier.fillMaxSize(),
-                )
-              }
-            }
-          }
-        }
+    com.example.ui.components.AnimeAvatarGalleryDialog(
+      currentAvatar = AnimeAvatarCatalog.avatars.firstOrNull { it.avatarUrl == currentAvatarUrl },
+      onDismiss = { showPresetDialog = false },
+      onAvatarSelected = { av ->
+        currentAvatarUrl = av.avatarUrl
+        selectedImageUri = null
+        showPresetDialog = false
       },
-      confirmButton = {
-        TextButton(onClick = { showPresetDialog = false }) { Text("Close") }
-      },
-      shape = RoundedCornerShape(16.dp),
     )
   }
 }
