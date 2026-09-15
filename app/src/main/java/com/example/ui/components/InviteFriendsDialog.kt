@@ -62,7 +62,7 @@ fun InviteFriendsDialog(
 ) {
   val context = LocalContext.current
   val inviteCode = "OLIVE-${currentUser.id.takeLast(4).uppercase()}"
-  val inviteMessage = "Join me on the secure contacts-only chat app! Download the app and connect with me using my invite code: $inviteCode https://olivechat.app/join/$inviteCode"
+  val inviteMessage = "Join me on OLIVE, the private anime chat app! Connect with me using my invite code: $inviteCode"
 
   AlertDialog(
     onDismissRequest = onDismiss,

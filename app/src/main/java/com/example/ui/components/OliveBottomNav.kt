@@ -80,10 +80,10 @@ fun OliveBottomNav(
         spotColor = Color(0x145C612D),
       )
       .clip(RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp))
-      .background(Color.White)
+      .background(com.example.ui.theme.DarkOliveSecondary)
       .border(
         width = 1.dp,
-        color = NaturalCardBorder,
+        color = com.example.ui.theme.DarkOliveCardBorder,
         shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
       )
       .navigationBarsPadding()
@@ -113,7 +113,7 @@ fun OliveBottomNav(
             modifier = Modifier
               .clip(RoundedCornerShape(percent = 50))
               .background(
-                if (isSelected) NaturalPrimaryContainer
+                if (isSelected) com.example.ui.theme.DarkOliveSurfaceVariant
                 else Color.Transparent
               )
               .padding(
@@ -125,8 +125,8 @@ fun OliveBottomNav(
             Icon(
               imageVector = if (isSelected) tab.activeIcon else tab.inactiveIcon,
               contentDescription = tab.title,
-              tint = if (isSelected) NaturalOnPrimaryContainer
-              else NaturalOnBackground.copy(alpha = 0.35f),
+              tint = if (isSelected) com.example.ui.theme.DarkOlivePrimary
+              else com.example.ui.theme.DarkOliveTextSecondary.copy(alpha = 0.5f),
               modifier = Modifier.size(24.dp),
             )
           }
@@ -138,8 +138,8 @@ fun OliveBottomNav(
             fontSize = 10.sp,
             fontWeight = if (isSelected) FontWeight.Black else FontWeight.Bold,
             letterSpacing = 1.2.sp,
-            color = if (isSelected) NaturalOnPrimaryContainer
-            else NaturalOnBackground.copy(alpha = 0.35f),
+            color = if (isSelected) com.example.ui.theme.DarkOlivePrimary
+            else com.example.ui.theme.DarkOliveTextSecondary.copy(alpha = 0.5f),
           )
         }
       }

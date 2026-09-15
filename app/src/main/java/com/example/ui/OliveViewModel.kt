@@ -90,7 +90,7 @@ data class OliveUiState(
   val activeRoomForQr: Room? = null,
   val isEcoDialogOpen: Boolean = false,
   val isNotificationsSheetOpen: Boolean = false,
-  val isDarkTheme: Boolean = false,
+  val isDarkTheme: Boolean = true,
   val snackbarMessage: String? = null,
   // Section 3: Phone Number Search state
   val isPhoneSearchOpen: Boolean = false,

@@ -1,5 +1,6 @@
 package com.example.data
 
+import android.util.Log
 import com.example.model.AccountState
 import com.example.model.AnimeAvatar
 import com.example.model.AuthSession
@@ -21,6 +22,11 @@ import com.example.model.RoomRole
 import com.example.model.User
 import com.example.model.VerifyOtpResult
 import com.example.model.VoiceCallSession
+import com.example.model.LudoColor
+import com.example.model.LudoGameState
+import com.example.model.LudoPawn
+import com.example.model.LudoPlayMode
+import com.example.data.LudoGameEngine
 import com.example.data.api.ExternalSmsAuthRepository
 import com.example.data.api.toUser
 import com.example.data.api.SendOtpResult
@@ -115,9 +121,27 @@ object RealBackendRepository {
   // Real messages: conversationKey (e.g. sorted pair or roomId) -> List<ChatMessage>
   private val _conversations = MutableStateFlow<Map<String, List<ChatMessage>>>(emptyMap())
 
-  // Helper to normalize phone numbers for lookup (e.g. "+92 300 1234567" -> "+923001234567")
+  // Helper to normalize phone numbers consistently for registration, login, and search
   fun normalizePhone(phone: String): String {
-    return phone.replace(" ", "").replace("-", "").replace("(", "").replace(")", "").trim()
+    val trimmed = phone.replace(" ", "").replace("-", "").replace("(", "").replace(")", "").trim()
+    val digits = trimmed.filter { it.isDigit() }
+    if (trimmed.startsWith("+")) {
+      return "+$digits"
+    }
+    if (trimmed.startsWith("00")) {
+      return "+${digits.substring(2)}"
+    }
+    // Local format e.g. 03001234567 in Pakistan (+92)
+    if (digits.startsWith("0") && digits.length >= 10) {
+      return "+92${digits.substring(1)}"
+    }
+    if (digits.startsWith("92") && digits.length >= 11) {
+      return "+$digits"
+    }
+    if (digits.startsWith("1") && digits.length == 11) {
+      return "+$digits"
+    }
+    return if (digits.length >= 7) "+$digits" else trimmed
   }
 
   fun getCountryFlagForPhone(phone: String): String {
@@ -130,16 +154,11 @@ object RealBackendRepository {
 
   suspend fun checkPhoneRegistered(rawPhone: String): Boolean {
     val clean = normalizePhone(rawPhone)
-    return FirebaseBackendService.isPhoneRegistered(clean)
+    return findAccountByPhone(clean) != null || FirebaseBackendService.isPhoneRegistered(clean)
   }
 
   suspend fun getUserByPhone(rawPhone: String): User? {
-    val clean = normalizePhone(rawPhone)
-    val local = _registeredAccounts.value.values.firstOrNull {
-      normalizePhone(it.phone) == clean && it.accountState == AccountState.ACTIVE
-    }
-    if (local != null) return local
-    return null
+    return findAccountByPhone(rawPhone)
   }
 
   /**
@@ -757,45 +776,79 @@ object RealBackendRepository {
   fun findAccountByPhone(rawPhone: String): User? {
     val clean = normalizePhone(rawPhone)
     val cleanDigits = rawPhone.filter { it.isDigit() }
-    if (clean.length < 5 && cleanDigits.length < 7) return null
+    if (clean.length < 5 && cleanDigits.length < 6) return null
     return _registeredAccounts.value.values.firstOrNull { user ->
       val userClean = normalizePhone(user.phone)
       val userDigits = user.phone.filter { it.isDigit() }
       userClean == clean ||
-        (cleanDigits.length >= 7 && (userDigits.endsWith(cleanDigits) || cleanDigits.endsWith(userDigits)))
+        (cleanDigits.length >= 7 && userDigits.endsWith(cleanDigits)) ||
+        (userDigits.length >= 7 && cleanDigits.endsWith(userDigits))
     }
   }
 
   /**
-   * PRD Section 3: Find Someone Using Phone Number
-   * Strictly returns registered user matching phone number, respecting privacy settings.
-   * If not registered -> returns null ("No account found for this phone number.")
-   * NO fake profiles or placeholder users.
+   * Search friend by phone with strict verification against registered accounts.
+   * Emits clear diagnostic logs for API_BASE_URL, FRIEND_SEARCH_REQUEST,
+   * FRIEND_SEARCH_SUCCESS, and FRIEND_SEARCH_FAILED.
    */
   fun searchByPhone(currentUserId: String, inputPhone: String): User? {
     val cleanInput = normalizePhone(inputPhone)
     val inputDigits = inputPhone.filter { it.isDigit() }
-    if (cleanInput.length < 5 && inputDigits.length < 7) return null
+    Log.i("OLIVE_NETWORK", "[API_BASE_URL] Target backend: ${com.example.data.api.BackendConfig.getBaseUrl()}")
+    Log.i("OLIVE_NETWORK", "[FRIEND_SEARCH_REQUEST] Searching registered user for phone='$inputPhone' (normalized='$cleanInput')")
+
+    if (cleanInput.length < 5 && inputDigits.length < 6) {
+      Log.w("OLIVE_NETWORK", "[FRIEND_SEARCH_FAILED] Phone query too short: '$inputPhone'")
+      return null
+    }
 
     val match = _registeredAccounts.value.values.firstOrNull { user ->
       if (user.id == currentUserId) return@firstOrNull false
       val userClean = normalizePhone(user.phone)
       val userDigits = user.phone.filter { it.isDigit() }
       userClean == cleanInput ||
-        (inputDigits.length >= 7 && (userDigits.endsWith(inputDigits) || inputDigits.endsWith(userDigits)))
-    } ?: return null
-
-    // Check privacy option: Who can find me using my phone number?
-    return when (match.privacySettings.phoneDiscovery) {
-      "Nobody" -> null
-      "Friends of friends" -> {
-        // Only return if mutual connection exists, otherwise null
-        val myFriends = getFriendsFor(currentUserId).map { it.id }.toSet()
-        val targetFriends = getFriendsFor(match.id).map { it.id }.toSet()
-        if (myFriends.intersect(targetFriends).isNotEmpty()) match else null
-      }
-      else -> match
+        (inputDigits.length >= 7 && userDigits.endsWith(inputDigits)) ||
+        (userDigits.length >= 7 && inputDigits.endsWith(userDigits))
     }
+
+    if (match != null) {
+      Log.i("OLIVE_NETWORK", "[FRIEND_SEARCH_SUCCESS] Found registered user: id=${match.id}, name='${match.name}', username='${match.username}', pfp='${match.profilePfpName}'")
+      return match
+    }
+
+    Log.w("OLIVE_NETWORK", "[FRIEND_SEARCH_FAILED] Account not found for phone: '$inputPhone'")
+    return null
+  }
+
+  /**
+   * Directly establishes real mutual friendship between two registered users.
+   */
+  fun addFriendDirect(currentUserId: String, targetUserId: String): Pair<Boolean, String> {
+    if (currentUserId == targetUserId) {
+      return Pair(false, "You cannot add yourself as friend.")
+    }
+    val target = _registeredAccounts.value[targetUserId]
+      ?: return Pair(false, "Account not found. Make sure your friend has registered with OLIVE.")
+
+    val pair = if (currentUserId < targetUserId) Pair(currentUserId, targetUserId) else Pair(targetUserId, currentUserId)
+    _friendships.update { it + (pair to RelationshipLevel.FRIEND) }
+
+    // Authorize 1-on-1 chat
+    authorizeChatBetween(currentUserId, targetUserId)
+
+    // Ensure contacts entry exists
+    val currentUser = _registeredAccounts.value[currentUserId]
+    if (currentUser != null) {
+      _savedPhoneContacts.update { map ->
+        val existingA = map[currentUserId] ?: emptySet()
+        val existingB = map[targetUserId] ?: emptySet()
+        map + (currentUserId to (existingA + normalizePhone(target.phone))) +
+              (targetUserId to (existingB + normalizePhone(currentUser.phone)))
+      }
+    }
+
+    Log.i("OLIVE_NETWORK", "[FRIEND_SEARCH_SUCCESS] Real friendship established between $currentUserId and $targetUserId (${target.name})")
+    return Pair(true, "Added ${target.name} as friend! 🌿")
   }
 
   // Get friends for a given user
@@ -1317,6 +1370,78 @@ object RealBackendRepository {
   // --- Temporary 6-Digit Game Room & Lobby System (PRD Sections 9-13) ---
   private val _gameRooms = MutableStateFlow<Map<String, GameRoom>>(emptyMap())
   val gameRooms: StateFlow<Map<String, GameRoom>> = _gameRooms.asStateFlow()
+
+  // Real Ludo Synchronized State Map
+  private val _ludoGameStates = MutableStateFlow<Map<String, LudoGameState>>(emptyMap())
+  val ludoGameStates: StateFlow<Map<String, LudoGameState>> = _ludoGameStates.asStateFlow()
+
+  fun getLudoGameState(roomId: String): LudoGameState? {
+    return _ludoGameStates.value[roomId]
+  }
+
+  fun createOrGetLudoGame(
+    roomId: String,
+    roomCode: String,
+    mode: LudoPlayMode,
+    hostUserId: String,
+    players: Map<LudoColor, User?>,
+    activeColors: Set<LudoColor>,
+  ): LudoGameState {
+    val existing = _ludoGameStates.value[roomId]
+    if (existing != null && existing.isStarted) {
+      return existing
+    }
+    val newState = LudoGameEngine.resetGame(
+      roomId = roomId,
+      roomCode = roomCode,
+      mode = mode,
+      hostUserId = hostUserId,
+      players = players,
+      activeColors = activeColors,
+    )
+    _ludoGameStates.update { it + (roomId to newState) }
+    return newState
+  }
+
+  fun rollLudoDice(roomId: String, callerUserId: String): LudoGameState? {
+    val current = _ludoGameStates.value[roomId] ?: return null
+    if (current.mode == LudoPlayMode.ONLINE_ROOM) {
+      val turnPlayer = current.players[current.currentTurnColor]
+      if (turnPlayer != null && turnPlayer.id != callerUserId) {
+        return current // Not caller's turn
+      }
+    }
+    val updated = LudoGameEngine.rollDice(current)
+    _ludoGameStates.update { it + (roomId to updated) }
+    return updated
+  }
+
+  fun moveLudoPawn(roomId: String, callerUserId: String, color: LudoColor, pawnId: Int): LudoGameState? {
+    val current = _ludoGameStates.value[roomId] ?: return null
+    if (current.mode == LudoPlayMode.ONLINE_ROOM) {
+      val turnPlayer = current.players[current.currentTurnColor]
+      if (turnPlayer != null && turnPlayer.id != callerUserId) {
+        return current // Not caller's turn
+      }
+    }
+    val updated = LudoGameEngine.movePawn(current, color, pawnId)
+    _ludoGameStates.update { it + (roomId to updated) }
+    return updated
+  }
+
+  fun restartLudoGame(roomId: String): LudoGameState? {
+    val current = _ludoGameStates.value[roomId] ?: return null
+    val reset = LudoGameEngine.resetGame(
+      roomId = current.roomId,
+      roomCode = current.roomCode,
+      mode = current.mode,
+      hostUserId = current.hostUserId,
+      players = current.players,
+      activeColors = current.activeColors,
+    )
+    _ludoGameStates.update { it + (roomId to reset) }
+    return reset
+  }
 
   fun createGameRoom(hostId: String, gameType: GameType, targetUser: User? = null): GameRoom {
     val host = _registeredAccounts.value[hostId] ?: User(id = hostId, name = "Host", avatarUrl = "")

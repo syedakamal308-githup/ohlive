@@ -179,9 +179,7 @@ fun LoginAndAuthScreen(
   val fullFormattedPhone = "${selectedCountry.dialCode} ${phoneInput.trim()}"
 
   Box(
-    modifier = modifier
-      .fillMaxSize()
-      .background(NaturalBackground),
+    modifier = modifier.fillMaxSize(),
   ) {
     when (currentStep) {
       AuthStep.REGISTRATION -> {
@@ -647,10 +645,16 @@ fun LoginAndAuthScreen(
             isProcessing = true
             coroutineScope.launch {
               val formattedE164 = FirebaseBackendService.formatE164(selectedCountry.dialCode, phoneInput)
-              Log.i("OLIVE_AUTH", "LOGIN_REQUEST_SENT: phone='$formattedE164'")
+              val normalizedPhone = RealBackendRepository.normalizePhone(formattedE164)
+              Log.i("OLIVE_AUTH", "LOGIN_REQUEST_SENT: phone='$formattedE164', normalized='$normalizedPhone'")
               val existingUser = RealBackendRepository.findAccountByPhone(formattedE164)
+                ?: RealBackendRepository.findAccountByPhone(normalizedPhone)
+                ?: sessionManager.getAllRegisteredUsers().firstOrNull {
+                  val uClean = RealBackendRepository.normalizePhone(it.phone)
+                  uClean == normalizedPhone ||
+                    (cleanDigits.length >= 7 && it.phone.filter { c -> c.isDigit() }.endsWith(cleanDigits))
+                }
                 ?: FirebaseBackendService.getUserByPhone(formattedE164)
-                ?: sessionManager.getAllRegisteredUsers().firstOrNull { it.phone == formattedE164 }
 
               isProcessing = false
               if (existingUser != null && existingUser.accountState == com.example.model.AccountState.ACTIVE) {
@@ -664,10 +668,13 @@ fun LoginAndAuthScreen(
                 )
                 sessionManager.saveSession(session.token, existingUser.id, session.expiresAtMillis)
                 sessionManager.saveUser(existingUser)
+                sessionManager.saveRegisteredUserAccount(existingUser)
                 RealBackendRepository.registerAccount(existingUser)
-                Log.i("OLIVE_AUTH", "SESSION_SAVED: userId=${existingUser.id}, token=${session.token}")
+                Log.i("OLIVE_AUTH", "LOGIN_SUCCESS: userId=${existingUser.id}, name=${existingUser.name}, token=${session.token}")
                 onLoginSuccess(existingUser, session)
               } else {
+                Log.w("OLIVE_AUTH", "LOGIN_FAILED: Account not found for phone '$formattedE164'")
+                errorMessage = "Account not found. Please register first."
                 currentStep = AuthStep.LOGIN_ACCOUNT_NOT_FOUND
               }
             }
@@ -817,8 +824,8 @@ fun AuthRegistrationView(
 
     Card(
       shape = RoundedCornerShape(20.dp),
-      colors = CardDefaults.cardColors(containerColor = Color.White),
-      border = androidx.compose.foundation.BorderStroke(1.dp, NaturalCardBorder),
+      colors = CardDefaults.cardColors(containerColor = com.example.ui.theme.DarkOliveSecondary),
+      border = androidx.compose.foundation.BorderStroke(1.dp, com.example.ui.theme.DarkOliveCardBorder),
       modifier = Modifier.fillMaxWidth(),
     ) {
       Column(
@@ -846,9 +853,11 @@ fun AuthRegistrationView(
             shape = RoundedCornerShape(14.dp),
             colors = OutlinedTextFieldDefaults.colors(
               focusedBorderColor = NaturalPrimary,
-              unfocusedBorderColor = NaturalCardBorder,
-              focusedContainerColor = Color(0xFFFBFBFB),
-              unfocusedContainerColor = Color(0xFFFBFBFB),
+              unfocusedBorderColor = com.example.ui.theme.DarkOliveCardBorder,
+              focusedContainerColor = com.example.ui.theme.DarkOliveSurfaceVariant,
+              unfocusedContainerColor = com.example.ui.theme.DarkOliveSurfaceVariant,
+              focusedTextColor = com.example.ui.theme.DarkOliveText,
+              unfocusedTextColor = com.example.ui.theme.DarkOliveText,
             ),
             modifier = Modifier
               .fillMaxWidth()
@@ -873,8 +882,8 @@ fun AuthRegistrationView(
             Box {
               Surface(
                 shape = RoundedCornerShape(14.dp),
-                color = Color(0xFFFBFBFB),
-                border = androidx.compose.foundation.BorderStroke(1.dp, NaturalCardBorder),
+                color = com.example.ui.theme.DarkOliveSurfaceVariant,
+                border = androidx.compose.foundation.BorderStroke(1.dp, com.example.ui.theme.DarkOliveCardBorder),
                 modifier = Modifier
                   .height(56.dp)
                   .clickable { showCountryPicker = true }
@@ -921,9 +930,11 @@ fun AuthRegistrationView(
               shape = RoundedCornerShape(14.dp),
               colors = OutlinedTextFieldDefaults.colors(
                 focusedBorderColor = NaturalPrimary,
-                unfocusedBorderColor = NaturalCardBorder,
-                focusedContainerColor = Color(0xFFFBFBFB),
-                unfocusedContainerColor = Color(0xFFFBFBFB),
+                unfocusedBorderColor = com.example.ui.theme.DarkOliveCardBorder,
+                focusedContainerColor = com.example.ui.theme.DarkOliveSurfaceVariant,
+                unfocusedContainerColor = com.example.ui.theme.DarkOliveSurfaceVariant,
+                focusedTextColor = com.example.ui.theme.DarkOliveText,
+                unfocusedTextColor = com.example.ui.theme.DarkOliveText,
               ),
               modifier = Modifier
                 .weight(1f)

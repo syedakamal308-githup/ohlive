@@ -417,7 +417,6 @@ fun ConversationDetailView(
   Column(
     modifier = modifier
       .fillMaxSize()
-      .background(NaturalBackground)
       .testTag("conversation_detail_view"),
   ) {
     // Header Bar (PRD Section 3)

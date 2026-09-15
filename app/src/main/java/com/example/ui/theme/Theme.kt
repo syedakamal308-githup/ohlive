@@ -1,83 +1,66 @@
 package com.example.ui.theme
 
-import android.os.Build
-import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.material3.ColorScheme
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.darkColorScheme
-import androidx.compose.material3.dynamicDarkColorScheme
-import androidx.compose.material3.dynamicLightColorScheme
-import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.platform.LocalContext
 
-private val DarkColorScheme =
-  darkColorScheme(
-    primary = OlivePrimaryFixed,
-    onPrimary = OliveOnPrimaryFixedVariant,
-    primaryContainer = OlivePrimaryContainer,
-    onPrimaryContainer = OliveOnPrimaryContainer,
-    secondary = OliveSecondaryFixed,
-    onSecondary = OliveOnSecondaryFixedVariant,
-    secondaryContainer = OliveSecondaryContainer,
-    onSecondaryContainer = OliveOnSecondaryContainer,
-    tertiary = OliveTertiaryFixed,
-    onTertiary = OliveTertiary,
-    tertiaryContainer = OliveTertiaryContainer,
-    onTertiaryContainer = OliveOnTertiaryContainer,
-    background = Color(0xFF1B1C18),
-    onBackground = Color(0xFFE4E2DD),
-    surface = Color(0xFF1B1C18),
-    onSurface = Color(0xFFE4E2DD),
-    surfaceVariant = Color(0xFF45483C),
-    onSurfaceVariant = Color(0xFFC5C8B8),
-    outline = OliveOutlineVariant,
-    error = OliveError,
-    onError = OliveOnError,
-  )
+/**
+ * Single global OLIVE dark ColorScheme.
+ *
+ * Requirements:
+ * - primary = #8FAF45
+ * - onPrimary = #17210F
+ * - background = #17210F
+ * - onBackground = #F1F4E8
+ * - surface = #1D2814
+ * - onSurface = #F1F4E8
+ * - surfaceVariant = #2A381D
+ * - onSurfaceVariant = #D5DEC5
+ */
+val OliveDarkColorScheme: ColorScheme = darkColorScheme(
+  primary = Color(0xFF8FAF45),
+  onPrimary = Color(0xFF17210F),
+  primaryContainer = Color(0xFF243218),
+  onPrimaryContainer = Color(0xFFF1F4E8),
+  secondary = Color(0xFF556B2F),
+  onSecondary = Color(0xFFF1F4E8),
+  secondaryContainer = Color(0xFF2A381D),
+  onSecondaryContainer = Color(0xFFD5DEC5),
+  tertiary = Color(0xFF8FAF45),
+  onTertiary = Color(0xFF17210F),
+  tertiaryContainer = Color(0xFF243218),
+  onTertiaryContainer = Color(0xFFF1F4E8),
+  background = Color(0xFF17210F),
+  onBackground = Color(0xFFF1F4E8),
+  surface = Color(0xFF1D2814),
+  onSurface = Color(0xFFF1F4E8),
+  surfaceVariant = Color(0xFF2A381D),
+  onSurfaceVariant = Color(0xFFD5DEC5),
+  outline = Color(0xFF435332),
+  outlineVariant = Color(0xFF2F3F22),
+  error = Color(0xFFCF6679),
+  onError = Color(0xFF17210F),
+)
 
-private val LightColorScheme =
-  lightColorScheme(
-    primary = OlivePrimary,
-    onPrimary = OliveOnPrimary,
-    primaryContainer = OlivePrimaryContainer,
-    onPrimaryContainer = OliveOnPrimaryContainer,
-    secondary = OliveSecondary,
-    onSecondary = OliveOnSecondary,
-    secondaryContainer = OliveSecondaryContainer,
-    onSecondaryContainer = OliveOnSecondaryContainer,
-    tertiary = OliveTertiary,
-    onTertiary = OliveOnTertiary,
-    tertiaryContainer = OliveTertiaryContainer,
-    onTertiaryContainer = OliveOnTertiaryContainer,
-    background = OliveBackground,
-    onBackground = OliveOnBackground,
-    surface = OliveSurface,
-    onSurface = OliveOnSurface,
-    surfaceVariant = OliveSurfaceVariant,
-    onSurfaceVariant = OliveOnSurfaceVariant,
-    outline = OliveOutline,
-    outlineVariant = OliveOutlineVariant,
-    error = OliveError,
-    onError = OliveOnError,
+@Composable
+fun OLIVETheme(
+  content: @Composable () -> Unit,
+) {
+  MaterialTheme(
+    colorScheme = OliveDarkColorScheme,
+    typography = Typography,
+    content = content,
   )
+}
 
 @Composable
 fun MyApplicationTheme(
-  darkTheme: Boolean = isSystemInDarkTheme(),
+  darkTheme: Boolean = true,
   dynamicColor: Boolean = false,
   content: @Composable () -> Unit,
 ) {
-  val colorScheme =
-    when {
-      dynamicColor && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S -> {
-        val context = LocalContext.current
-        if (darkTheme) dynamicDarkColorScheme(context) else dynamicLightColorScheme(context)
-      }
-
-      darkTheme -> DarkColorScheme
-      else -> LightColorScheme
-    }
-
-  MaterialTheme(colorScheme = colorScheme, typography = Typography, content = content)
+  // Always use the unified OliveDarkColorScheme across the entire application
+  OLIVETheme(content = content)
 }

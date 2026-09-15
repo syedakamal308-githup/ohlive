@@ -460,7 +460,6 @@ fun PlayableSnakeGame(
   Column(
     modifier = Modifier
       .fillMaxSize()
-      .background(NaturalBackground)
       .padding(16.dp),
     horizontalAlignment = Alignment.CenterHorizontally,
     verticalArrangement = Arrangement.spacedBy(12.dp),
@@ -757,7 +756,6 @@ fun PlayableChessGame(
   Column(
     modifier = Modifier
       .fillMaxSize()
-      .background(NaturalBackground)
       .padding(16.dp),
     horizontalAlignment = Alignment.CenterHorizontally,
     verticalArrangement = Arrangement.spacedBy(10.dp),
@@ -996,224 +994,13 @@ fun PlayableLudoGame(
   onBack: () -> Unit,
   onSendReaction: (String) -> Unit = {},
 ) {
-  var diceValue by remember { mutableIntStateOf(6) }
-  var currentTurnPlayer by remember { mutableIntStateOf(1) } // 1: Red, 2: Green, 3: Yellow, 4: Blue
-  var isRolling by remember { mutableStateOf(false) }
-  var tokenPosP1 by remember { mutableIntStateOf(12) } // Progress along track (0..56)
-  var tokenPosP2 by remember { mutableIntStateOf(8) }
-  var tokenPosP3 by remember { mutableIntStateOf(4) }
-  var tokenPosP4 by remember { mutableIntStateOf(2) }
-  var lastReaction by remember { mutableStateOf<String?>(null) }
-
-  fun rollDice() {
-    isRolling = true
-    val roll = Random.nextInt(1, 7)
-    diceValue = roll
-    isRolling = false
-
-    // Move token for active player
-    when (currentTurnPlayer) {
-      1 -> tokenPosP1 = (tokenPosP1 + roll) % 56
-      2 -> tokenPosP2 = (tokenPosP2 + roll) % 56
-      3 -> tokenPosP3 = (tokenPosP3 + roll) % 56
-      4 -> tokenPosP4 = (tokenPosP4 + roll) % 56
-    }
-
-    // Switch turn
-    val totalPlayers = if (isFourPlayer) 4 else 2
-    currentTurnPlayer = (currentTurnPlayer % totalPlayers) + 1
-  }
-
-  Column(
-    modifier = Modifier
-      .fillMaxSize()
-      .background(NaturalBackground)
-      .padding(16.dp),
-    horizontalAlignment = Alignment.CenterHorizontally,
-    verticalArrangement = Arrangement.spacedBy(12.dp),
-  ) {
-    // Header
-    Row(
-      modifier = Modifier.fillMaxWidth(),
-      horizontalArrangement = Arrangement.SpaceBetween,
-      verticalAlignment = Alignment.CenterVertically,
-    ) {
-      IconButton(onClick = onBack, modifier = Modifier.testTag("ludo_back_button")) {
-        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back", tint = NaturalPrimary)
-      }
-      Column(horizontalAlignment = Alignment.CenterHorizontally) {
-        Text(
-          text = if (isFourPlayer) "Ludo 4-Player 🎲" else "Ludo 2-Player 🎲",
-          style = MaterialTheme.typography.titleMedium.copy(
-            fontWeight = FontWeight.Bold,
-            color = NaturalPrimary,
-          ),
-        )
-        Text(
-          text = when (currentTurnPlayer) {
-            1 -> "Player 1 (Red's Turn)"
-            2 -> "Player 2 (Green's Turn)"
-            3 -> "Player 3 (Yellow's Turn)"
-            else -> "Player 4 (Blue's Turn)"
-          },
-          style = MaterialTheme.typography.labelSmall.copy(
-            fontWeight = FontWeight.Bold,
-            color = when (currentTurnPlayer) {
-              1 -> Color(0xFFE63946)
-              2 -> Color(0xFF2A9D8F)
-              3 -> Color(0xFFE76F51)
-              else -> Color(0xFF1D3557)
-            },
-          ),
-        )
-      }
-      IconButton(onClick = { /* refresh */ }) {
-        Icon(Icons.Filled.Refresh, contentDescription = "Reset", tint = NaturalPrimary)
-      }
-    }
-
-    // Stylized Ludo Board (4 Quadrants)
-    Surface(
-      shape = RoundedCornerShape(20.dp),
-      color = Color.White,
-      border = androidx.compose.foundation.BorderStroke(2.dp, NaturalCardBorder),
-      shadowElevation = 4.dp,
-      modifier = Modifier.size(310.dp),
-    ) {
-      Column(modifier = Modifier.fillMaxSize()) {
-        // Top Half
-        Row(modifier = Modifier.weight(1f)) {
-          // Top-Left: Red Base
-          Box(
-            modifier = Modifier
-              .weight(1f)
-              .fillMaxSize()
-              .background(Color(0xFFFFD6D6))
-              .border(1.dp, Color(0xFFE63946)),
-            contentAlignment = Alignment.Center,
-          ) {
-            Text("🔴 P1 (${tokenPosP1})", fontWeight = FontWeight.Bold, color = Color(0xFFE63946))
-          }
-          // Top-Right: Green Base
-          Box(
-            modifier = Modifier
-              .weight(1f)
-              .fillMaxSize()
-              .background(Color(0xFFD6F5EE))
-              .border(1.dp, Color(0xFF2A9D8F)),
-            contentAlignment = Alignment.Center,
-          ) {
-            Text("🟢 P2 (${tokenPosP2})", fontWeight = FontWeight.Bold, color = Color(0xFF2A9D8F))
-          }
-        }
-
-        // Center Triangle
-        Box(
-          modifier = Modifier
-            .fillMaxWidth()
-            .height(44.dp)
-            .background(NaturalPrimaryContainer),
-          contentAlignment = Alignment.Center,
-        ) {
-          Text("🏆 HOME TRIANGLE", fontWeight = FontWeight.Black, fontSize = 11.sp, color = NaturalPrimary)
-        }
-
-        // Bottom Half
-        Row(modifier = Modifier.weight(1f)) {
-          // Bottom-Left: Yellow Base
-          Box(
-            modifier = Modifier
-              .weight(1f)
-              .fillMaxSize()
-              .background(Color(0xFFFFF2D6))
-              .border(1.dp, Color(0xFFE76F51)),
-            contentAlignment = Alignment.Center,
-          ) {
-            Text("🟡 P3 (${tokenPosP3})", fontWeight = FontWeight.Bold, color = Color(0xFFE76F51))
-          }
-          // Bottom-Right: Blue Base
-          Box(
-            modifier = Modifier
-              .weight(1f)
-              .fillMaxSize()
-              .background(Color(0xFFD6E4FF))
-              .border(1.dp, Color(0xFF1D3557)),
-            contentAlignment = Alignment.Center,
-          ) {
-            Text("🔵 P4 (${tokenPosP4})", fontWeight = FontWeight.Bold, color = Color(0xFF1D3557))
-          }
-        }
-      }
-    }
-
-    // Dice Roller
-    Card(
-      shape = RoundedCornerShape(18.dp),
-      colors = CardDefaults.cardColors(containerColor = Color.White),
-      border = androidx.compose.foundation.BorderStroke(1.dp, NaturalCardBorder),
-      modifier = Modifier
-        .fillMaxWidth()
-        .padding(horizontal = 16.dp),
-    ) {
-      Row(
-        modifier = Modifier
-          .fillMaxWidth()
-          .padding(16.dp),
-        horizontalArrangement = Arrangement.SpaceBetween,
-        verticalAlignment = Alignment.CenterVertically,
-      ) {
-        Column {
-          Text("Current Roll", style = MaterialTheme.typography.labelSmall.copy(color = NaturalOnSurfaceVariant))
-          Text(
-            text = when (diceValue) {
-              1 -> "⚀ (1)"
-              2 -> "⚁ (2)"
-              3 -> "⚂ (3)"
-              4 -> "⚃ (4)"
-              5 -> "⚄ (5)"
-              else -> "⚅ (6)"
-            },
-            fontSize = 32.sp,
-            fontWeight = FontWeight.Black,
-            color = NaturalPrimary,
-          )
-        }
-
-        Button(
-          onClick = { rollDice() },
-          shape = RoundedCornerShape(percent = 50),
-          colors = ButtonDefaults.buttonColors(containerColor = NaturalPrimary),
-          modifier = Modifier.testTag("roll_dice_button"),
-        ) {
-          Icon(Icons.Filled.Casino, contentDescription = null)
-          Spacer(modifier = Modifier.width(6.dp))
-          Text("Roll Dice", fontWeight = FontWeight.Bold)
-        }
-      }
-    }
-
-    // In-game Reactions (PRD Section 17)
-    Row(
-      modifier = Modifier.fillMaxWidth(),
-      horizontalArrangement = Arrangement.Center,
-      verticalAlignment = Alignment.CenterVertically,
-    ) {
-      listOf("😂", "❤️", "😭", "😡", "🔥", "👏").forEach { emoji ->
-        Surface(
-          shape = CircleShape,
-          color = Color.White,
-          modifier = Modifier
-            .padding(horizontal = 4.dp)
-            .clickable {
-              lastReaction = emoji
-              onSendReaction(emoji)
-            },
-        ) {
-          Text(emoji, fontSize = 22.sp, modifier = Modifier.padding(6.dp))
-        }
-      }
-    }
-  }
+  RealLudoScreen(
+    currentUserId = "local_player",
+    activeGameRoom = null,
+    isFourPlayer = isFourPlayer,
+    onBack = onBack,
+    onSendReaction = onSendReaction,
+  )
 }
 
 // -------------------------------------------------------------
@@ -1261,7 +1048,6 @@ fun PlayableTicTacToeGame(
   Column(
     modifier = Modifier
       .fillMaxSize()
-      .background(NaturalBackground)
       .padding(16.dp),
     verticalArrangement = Arrangement.spacedBy(16.dp),
   ) {

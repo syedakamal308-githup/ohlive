@@ -106,7 +106,7 @@ fun RoomsScreen(
             onClick = onCreateRoomClick,
             shape = RoundedCornerShape(20.dp),
             border = BorderStroke(1.dp, NaturalCardBorder),
-            colors = ButtonDefaults.outlinedButtonColors(containerColor = Color.White),
+            colors = ButtonDefaults.outlinedButtonColors(containerColor = com.example.ui.theme.DarkOliveSurfaceVariant),
             modifier = Modifier
               .weight(1f)
               .height(68.dp)
@@ -128,7 +128,7 @@ fun RoomsScreen(
             onClick = onJoinRoomClick,
             shape = RoundedCornerShape(20.dp),
             border = BorderStroke(1.dp, NaturalCardBorder),
-            colors = ButtonDefaults.outlinedButtonColors(containerColor = Color.White),
+            colors = ButtonDefaults.outlinedButtonColors(containerColor = com.example.ui.theme.DarkOliveSurfaceVariant),
             modifier = Modifier
               .weight(1f)
               .height(68.dp)
@@ -168,7 +168,7 @@ fun RoomsScreen(
             .border(1.dp, NaturalCardBorder, RoundedCornerShape(22.dp))
             .testTag("room_item_${room.id}"),
           shape = RoundedCornerShape(22.dp),
-          colors = CardDefaults.cardColors(containerColor = Color.White),
+          colors = CardDefaults.cardColors(containerColor = com.example.ui.theme.DarkOliveSecondary),
         ) {
           Column(
             modifier = Modifier

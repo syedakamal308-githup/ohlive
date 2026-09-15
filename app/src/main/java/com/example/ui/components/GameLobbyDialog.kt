@@ -277,75 +277,81 @@ fun GameLobbyDialog(
             style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold, color = NaturalPrimary),
           )
 
-          gameRoom.players.forEach { player ->
-            Card(
-              shape = RoundedCornerShape(14.dp),
-              colors = CardDefaults.cardColors(containerColor = Color(0xFFF9F9F8)),
-              border = androidx.compose.foundation.BorderStroke(1.dp, NaturalCardBorder),
-              modifier = Modifier.fillMaxWidth(),
-            ) {
-              Row(
-                modifier = Modifier
-                  .fillMaxWidth()
-                  .padding(horizontal = 12.dp, vertical = 8.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
-              ) {
-                Box(
-                  modifier = Modifier
-                    .size(36.dp)
-                    .clip(CircleShape)
-                    .background(NaturalSecondaryContainer),
-                ) {
-                  AsyncImage(
-                    model = ImageRequest.Builder(LocalContext.current)
-                      .data(player.avatarUrl)
-                      .crossfade(true)
-                      .build(),
-                    contentDescription = player.name,
-                    contentScale = ContentScale.Crop,
-                    modifier = Modifier.fillMaxSize(),
-                  )
-                }
+          val ludoColors = listOf("🔴", "🟢", "🟡", "🔵")
+          val isLudo = gameRoom.gameType == GameType.LUDO_4P || gameRoom.gameType == GameType.LUDO_2P
 
-                Column(modifier = Modifier.weight(1f)) {
-                  Text(
-                    text = player.name + if (player.id == gameRoom.hostUser.id) " 👑 (Host)" else "",
-                    style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Bold, color = NaturalPrimary),
-                  )
-                  Text("🟢 Connected to room", style = MaterialTheme.typography.labelSmall.copy(color = Color(0xFF2A9D8F)))
+          for (slotIndex in 0 until gameRoom.maxPlayers) {
+            val player = gameRoom.players.getOrNull(slotIndex)
+            val colorEmoji = if (isLudo) ludoColors.getOrElse(slotIndex) { "⚪" } + " " else ""
+
+            if (player != null) {
+              Card(
+                shape = RoundedCornerShape(14.dp),
+                colors = CardDefaults.cardColors(containerColor = Color(0xFFF9F9F8)),
+                border = androidx.compose.foundation.BorderStroke(1.dp, NaturalCardBorder),
+                modifier = Modifier.fillMaxWidth(),
+              ) {
+                Row(
+                  modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 12.dp, vertical = 8.dp),
+                  verticalAlignment = Alignment.CenterVertically,
+                  horizontalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                  Box(
+                    modifier = Modifier
+                      .size(36.dp)
+                      .clip(CircleShape)
+                      .background(NaturalSecondaryContainer),
+                  ) {
+                    AsyncImage(
+                      model = ImageRequest.Builder(LocalContext.current)
+                        .data(player.avatarUrl)
+                        .crossfade(true)
+                        .build(),
+                      contentDescription = player.name,
+                      contentScale = ContentScale.Crop,
+                      modifier = Modifier.fillMaxSize(),
+                    )
+                  }
+
+                  Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                      text = "$colorEmoji${player.name}" + if (player.id == gameRoom.hostUser.id) " 👑 (Host)" else "",
+                      style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Bold, color = NaturalPrimary),
+                    )
+                    Text("🟢 Connected to room", style = MaterialTheme.typography.labelSmall.copy(color = Color(0xFF2A9D8F)))
+                  }
                 }
               }
-            }
-          }
-
-          if (gameRoom.players.size < gameRoom.maxPlayers) {
-            Card(
-              shape = RoundedCornerShape(14.dp),
-              colors = CardDefaults.cardColors(containerColor = Color.White),
-              border = androidx.compose.foundation.BorderStroke(1.dp, Color(0xFFE0E0E0)),
-              modifier = Modifier.fillMaxWidth(),
-            ) {
-              Row(
-                modifier = Modifier
-                  .fillMaxWidth()
-                  .padding(horizontal = 12.dp, vertical = 12.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
+            } else {
+              Card(
+                shape = RoundedCornerShape(14.dp),
+                colors = CardDefaults.cardColors(containerColor = Color.White),
+                border = androidx.compose.foundation.BorderStroke(1.dp, Color(0xFFE0E0E0)),
+                modifier = Modifier.fillMaxWidth(),
               ) {
-                Box(
+                Row(
                   modifier = Modifier
-                    .size(36.dp)
-                    .clip(CircleShape)
-                    .background(Color(0xFFEEEEEE)),
-                  contentAlignment = Alignment.Center,
+                    .fillMaxWidth()
+                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                  verticalAlignment = Alignment.CenterVertically,
+                  horizontalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
-                  Text("⏳", fontSize = 16.sp)
+                  Box(
+                    modifier = Modifier
+                      .size(36.dp)
+                      .clip(CircleShape)
+                      .background(Color(0xFFEEEEEE)),
+                    contentAlignment = Alignment.Center,
+                  ) {
+                    Text(if (isLudo) ludoColors.getOrElse(slotIndex) { "⏳" } else "⏳", fontSize = 16.sp)
+                  }
+                  Text(
+                    text = if (isLudo) "${ludoColors.getOrElse(slotIndex) { "" }} Waiting for Player ${slotIndex + 1} to join..." else "Waiting for friend to join with code...",
+                    style = MaterialTheme.typography.bodySmall.copy(color = Color.Gray),
+                  )
                 }
-                Text(
-                  text = "Waiting for friend to join with code...",
-                  style = MaterialTheme.typography.bodySmall.copy(color = Color.Gray),
-                )
               }
             }
           }

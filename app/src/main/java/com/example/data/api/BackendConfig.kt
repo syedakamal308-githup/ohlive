@@ -19,11 +19,12 @@ object BackendConfig {
   private const val PREFS_NAME = "olive_backend_config"
   private const val KEY_CUSTOM_URL = "custom_backend_url"
 
-  // Standard loopback IP for Android Studio Emulator mapping to host computer
-  const val EMULATOR_BASE_URL = "http://10.0.2.2:5001/api/"
+  // Centralized API Base URL constant and getter
+  const val DEFAULT_API_BASE_URL = "http://10.0.2.2:5001/api/"
 
-  // Production backend URL (Strictly HTTPS, never 127.0.0.1, localhost, or 10.0.2.2)
-  const val DEFAULT_PRODUCTION_BASE_URL = "https://api.oliveapp.live/api/"
+  // Alias for centralized API_BASE_URL access across the project
+  val API_BASE_URL: String
+    get() = getBaseUrl()
 
   /**
    * For physical Android phone testing on the same Wi-Fi network:
@@ -46,26 +47,18 @@ object BackendConfig {
       val savedUrl = prefs.getString(KEY_CUSTOM_URL, null)
       if (!savedUrl.isNullOrBlank()) {
         val clean = normalizeUrl(savedUrl)
-        if (BuildConfig.DEBUG || !isDisallowedProductionUrl(clean)) {
-          activeBaseUrl = clean
-          Log.i(TAG, "Restored persisted backend URL: $activeBaseUrl")
-        }
+        activeBaseUrl = clean
+        Log.i("OLIVE_NETWORK", "[API_BASE_URL] Restored persisted backend URL: $activeBaseUrl")
       }
     }
   }
 
   private fun resolveInitialBaseUrl(): String {
-    // Release / production builds MUST use HTTPS production URL
-    if (!BuildConfig.DEBUG) {
-      return DEFAULT_PRODUCTION_BASE_URL
-    }
-
-    // In debug builds, prefer physical device host if specified, otherwise emulator default
+    // Prefer physical device host if specified
     PHYSICAL_DEVICE_HOST?.let { host ->
       if (host.isNotBlank()) return normalizeUrl(host)
     }
-
-    return EMULATOR_BASE_URL
+    return DEFAULT_API_BASE_URL
   }
 
   /**

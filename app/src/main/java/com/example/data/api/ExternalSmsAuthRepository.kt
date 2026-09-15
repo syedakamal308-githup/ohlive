@@ -109,22 +109,22 @@ object ExternalSmsAuthRepository {
       val request = chain.request()
       val url = request.url.toString()
       val method = request.method
-      Log.i("OLIVE_NETWORK", "[HTTP REQUEST] $method $url")
+      Log.i("OLIVE_NETWORK", "[API_BASE_URL] Active target: ${BackendConfig.getBaseUrl()} | Request: $method $url")
       try {
         val response = chain.proceed(request)
         Log.i("OLIVE_NETWORK", "[HTTP RESPONSE] $method $url -> HTTP ${response.code} ${response.message}")
         response
+      } catch (e: UnknownHostException) {
+        Log.e("OLIVE_NETWORK", "[DNS_ERROR] DNS address could not be found for host: ${request.url.host} ($url)")
+        throw e
       } catch (e: ConnectException) {
-        Log.w("OLIVE_NETWORK", "[CONNECTION UNAVAILABLE] Cannot connect to $url: ${e.message}")
+        Log.e("OLIVE_NETWORK", "[BACKEND_UNAVAILABLE] Backend server unavailable or unreachable at $url: ${e.message}")
         throw e
       } catch (e: SocketTimeoutException) {
-        Log.w("OLIVE_NETWORK", "[TIMEOUT] Request timed out for $url: ${e.message}")
-        throw e
-      } catch (e: UnknownHostException) {
-        Log.w("OLIVE_NETWORK", "[UNKNOWN HOST] Cannot resolve host for $url: ${e.message}")
+        Log.e("OLIVE_NETWORK", "[NETWORK_ERROR] Connection timed out for $url: ${e.message}")
         throw e
       } catch (e: Exception) {
-        Log.w("OLIVE_NETWORK", "[NETWORK ISSUE] Exception during $method $url: ${e.message}")
+        Log.e("OLIVE_NETWORK", "[NETWORK_ERROR] Network failure during $method $url: ${e.message}")
         throw e
       }
     }

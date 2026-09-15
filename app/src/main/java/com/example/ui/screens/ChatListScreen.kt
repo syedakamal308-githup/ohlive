@@ -114,7 +114,7 @@ fun ChatListScreen(
     )
   }
 
-  Box(modifier = modifier.fillMaxSize().background(NaturalBackground)) {
+  Box(modifier = modifier.fillMaxSize()) {
     LazyColumn(
       modifier = Modifier
         .fillMaxSize()
@@ -203,10 +203,15 @@ fun ChatListScreen(
           singleLine = true,
           shape = RoundedCornerShape(16.dp),
           colors = OutlinedTextFieldDefaults.colors(
-            focusedBorderColor = NaturalPrimary,
-            unfocusedBorderColor = NaturalCardBorder,
-            focusedContainerColor = Color.White,
-            unfocusedContainerColor = Color.White,
+            focusedBorderColor = com.example.ui.theme.DarkOlivePrimary,
+            unfocusedBorderColor = com.example.ui.theme.DarkOliveCardBorder,
+            focusedContainerColor = com.example.ui.theme.DarkOliveSurfaceVariant,
+            unfocusedContainerColor = com.example.ui.theme.DarkOliveSurfaceVariant,
+            focusedTextColor = com.example.ui.theme.DarkOliveText,
+            unfocusedTextColor = com.example.ui.theme.DarkOliveText,
+            focusedPlaceholderColor = com.example.ui.theme.DarkOliveTextSecondary,
+            unfocusedPlaceholderColor = com.example.ui.theme.DarkOliveTextSecondary,
+            cursorColor = com.example.ui.theme.DarkOlivePrimary,
           ),
           modifier = Modifier
             .fillMaxWidth()
@@ -278,8 +283,8 @@ fun ConversationItemCard(
       .shadow(2.dp, RoundedCornerShape(18.dp), ambientColor = NaturalPrimary.copy(alpha = 0.08f))
       .testTag("chat_thread_${user.id}"),
     shape = RoundedCornerShape(18.dp),
-    colors = CardDefaults.cardColors(containerColor = Color.White),
-    border = androidx.compose.foundation.BorderStroke(1.dp, NaturalCardBorder),
+    colors = CardDefaults.cardColors(containerColor = com.example.ui.theme.DarkOliveSecondary),
+    border = androidx.compose.foundation.BorderStroke(1.dp, com.example.ui.theme.DarkOliveCardBorder),
   ) {
     Row(
       modifier = Modifier
@@ -315,7 +320,7 @@ fun ConversationItemCard(
               .align(Alignment.BottomEnd)
               .clip(CircleShape)
               .background(Color(0xFF2A9D8F))
-              .border(2.dp, Color.White, CircleShape),
+              .border(2.dp, com.example.ui.theme.DarkOliveSecondary, CircleShape),
           )
         }
       }
@@ -423,8 +428,8 @@ private fun EmptyChatStateCard(
   Card(
     modifier = Modifier.fillMaxWidth(),
     shape = RoundedCornerShape(18.dp),
-    colors = CardDefaults.cardColors(containerColor = Color.White),
-    border = androidx.compose.foundation.BorderStroke(1.dp, NaturalCardBorder),
+    colors = CardDefaults.cardColors(containerColor = com.example.ui.theme.DarkOliveSecondary),
+    border = androidx.compose.foundation.BorderStroke(1.dp, com.example.ui.theme.DarkOliveCardBorder),
   ) {
     Column(
       modifier = Modifier
@@ -499,7 +504,7 @@ fun NewChatSelectionDialog(
   AlertDialog(
     onDismissRequest = onDismiss,
     shape = RoundedCornerShape(24.dp),
-    containerColor = Color.White,
+    containerColor = com.example.ui.theme.DarkOliveSecondary,
     title = {
       Text(
         text = "Start New Chat",

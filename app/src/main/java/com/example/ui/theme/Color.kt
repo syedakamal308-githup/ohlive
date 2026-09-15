@@ -2,94 +2,106 @@ package com.example.ui.theme
 
 import androidx.compose.ui.graphics.Color
 
-// Natural Tones Brand Colors extracted from Design HTML
-val NaturalBackground = Color(0xFFFDF8F3)          // Warm natural linen cream bg
-val NaturalOnBackground = Color(0xFF1C1B1F)        // Deep charcoal text
+// Required OLIVE Dark Theme Tokens
+val DarkOliveBackground = Color(0xFF17210F)         // Full-screen background (#17210F)
+val DarkOliveSecondary = Color(0xFF243218)          // Secondary Dark Olive / Cards (#243218)
+val DarkOliveAccent = Color(0xFF556B2F)             // Olive Accent / Primary buttons (#556B2F)
+val DarkOlivePrimary = Color(0xFF8FAF45)            // Primary (#8FAF45)
+val DarkOliveOnPrimary = Color(0xFF17210F)          // onPrimary (#17210F)
+val DarkOliveText = Color(0xFFF1F4E8)               // Light text / onBackground / onSurface (#F1F4E8)
+val DarkOliveSurface = Color(0xFF1D2814)            // Surface (#1D2814)
+val DarkOliveSurfaceVariant = Color(0xFF2A381D)      // Input fields / SurfaceVariant (#2A381D)
+val DarkOliveTextSecondary = Color(0xFFD5DEC5)      // onSurfaceVariant / subtitle text (#D5DEC5)
+val DarkOliveBubbleO = Color(0xFF556B2F)            // "o" letter bubbles (#556B2F)
+val DarkOliveCardBorder = Color(0xFF2F3F22)         // Border between cards and background
 
-val NaturalPrimary = Color(0xFF5C612D)             // Earthy moss olive
-val NaturalPrimaryDark = Color(0xFF4A4E24)         // Active pressed olive
-val NaturalOnPrimary = Color(0xFFFFFFFF)
-val NaturalPrimaryContainer = Color(0xFFE9EFD1)     // Soft light sage container / hero
-val NaturalOnPrimaryContainer = Color(0xFF3A401E)   // Deep sage text
-val NaturalPrimaryDeep = Color(0xFF1A1C0E)         // Ultra deep tone
+// Natural Tones Mappings mapped to OLIVE Dark Theme tokens
+val NaturalBackground = DarkOliveBackground
+val OliveDarkBubbleO = DarkOliveBubbleO
+val NaturalOnBackground = DarkOliveText
 
-val NaturalSecondary = Color(0xFF5C612D)
-val NaturalOnSecondary = Color(0xFFFFFFFF)
-val NaturalSecondaryContainer = Color(0xFFF3F4E9)   // Soft neutral water sage
-val NaturalOnSecondaryContainer = Color(0xFF3A401E)
+val NaturalPrimary = DarkOlivePrimary
+val NaturalPrimaryDark = DarkOliveAccent
+val NaturalOnPrimary = DarkOliveOnPrimary
+val NaturalPrimaryContainer = DarkOliveSecondary
+val NaturalOnPrimaryContainer = DarkOliveText
+val NaturalPrimaryDeep = DarkOliveBackground
 
-val NaturalTertiary = Color(0xFF944D12)            // Warm Terracotta / Clay accent
-val NaturalOnTertiary = Color(0xFFFFFFFF)
-val NaturalTertiaryContainer = Color(0xFFF9F0E8)   // Light Terracotta container
-val NaturalOnTertiaryContainer = Color(0xFF4D2709) // Deep Terracotta text
+val NaturalSecondary = DarkOliveAccent
+val NaturalOnSecondary = DarkOliveText
+val NaturalSecondaryContainer = DarkOliveSurfaceVariant
+val NaturalOnSecondaryContainer = DarkOliveTextSecondary
 
-val NaturalSurface = Color(0xFFFDF8F3)
-val NaturalOnSurface = Color(0xFF1C1B1F)
-val NaturalSurfaceVariant = Color(0xFFF3EFE9)
-val NaturalOnSurfaceVariant = Color(0xFF64748B)
+val NaturalTertiary = DarkOlivePrimary
+val NaturalOnTertiary = DarkOliveOnPrimary
+val NaturalTertiaryContainer = DarkOliveSecondary
+val NaturalOnTertiaryContainer = DarkOliveText
 
-val NaturalSurfaceContainerLowest = Color(0xFFFFFFFF) // Crisp white cards
-val NaturalSurfaceContainerLow = Color(0xFFFDF8F3)
-val NaturalSurfaceContainer = Color(0xFFF9F5EF)
-val NaturalSurfaceContainerHigh = Color(0xFFF3EFE9)
-val NaturalSurfaceContainerHighest = Color(0xFFEAE5DE)
+val NaturalSurface = DarkOliveSurface
+val NaturalOnSurface = DarkOliveText
+val NaturalSurfaceVariant = DarkOliveSurfaceVariant
+val NaturalOnSurfaceVariant = DarkOliveTextSecondary
 
-val NaturalCardBorder = Color(0xFFF0EBE3)          // Natural Tones card border
-val NaturalOutline = Color(0xFFC8C3BA)
-val NaturalOutlineVariant = Color(0xFFF0EBE3)
-val NaturalError = Color(0xFFBA1A1A)
-val NaturalOnError = Color(0xFFFFFFFF)
+val NaturalSurfaceContainerLowest = DarkOliveSecondary
+val NaturalSurfaceContainerLow = DarkOliveSurface
+val NaturalSurfaceContainer = DarkOliveSurfaceVariant
+val NaturalSurfaceContainerHigh = DarkOliveSecondary
+val NaturalSurfaceContainerHighest = Color(0xFF324222)
+
+val NaturalCardBorder = DarkOliveCardBorder
+val NaturalOutline = Color(0xFF435332)
+val NaturalOutlineVariant = DarkOliveCardBorder
+val NaturalError = Color(0xFFCF6679)
+val NaturalOnError = Color(0xFF17210F)
 
 // Navigation
-val NaturalBottomNavBg = Color(0xFFFFFFFF)
-val NaturalBottomNavActivePill = Color(0xFFE9EFD1)
-val NaturalBottomNavActiveContent = Color(0xFF3A401E)
-val NaturalBottomNavInactive = Color(0xFF1C1B1F)
-val NaturalBottomNavBorder = Color(0xFFF0EBE3)
+val NaturalBottomNavBg = DarkOliveSecondary
+val NaturalBottomNavActivePill = DarkOliveSurfaceVariant
+val NaturalBottomNavActiveContent = DarkOlivePrimary
+val NaturalBottomNavInactive = DarkOliveTextSecondary
+val NaturalBottomNavBorder = DarkOliveCardBorder
 
-// Backward-compatible Olive Aliases pointing to Natural Tones tokens
-val OlivePrimary = NaturalPrimary
-val OliveOnPrimary = NaturalOnPrimary
-val OlivePrimaryContainer = NaturalPrimaryContainer
-val OliveOnPrimaryContainer = NaturalOnPrimaryContainer
-val OlivePrimaryFixed = NaturalPrimaryContainer
-val OlivePrimaryFixedDim = Color(0xFFD3DEC0)
-val OliveOnPrimaryFixedVariant = NaturalOnPrimaryContainer
+// Backward-compatible Olive Aliases pointing to Dark Olive tokens
+val OlivePrimary = DarkOlivePrimary
+val OliveOnPrimary = DarkOliveOnPrimary
+val OlivePrimaryContainer = DarkOliveSecondary
+val OliveOnPrimaryContainer = DarkOliveText
+val OlivePrimaryFixed = DarkOlivePrimary
+val OlivePrimaryFixedDim = DarkOliveAccent
+val OliveOnPrimaryFixedVariant = DarkOliveOnPrimary
 
-val OliveSecondary = NaturalSecondary
-val OliveOnSecondary = NaturalOnSecondary
-val OliveSecondaryContainer = NaturalSecondaryContainer
-val OliveOnSecondaryContainer = NaturalOnSecondaryContainer
-val OliveSecondaryFixed = NaturalPrimaryContainer
-val OliveSecondaryFixedDim = Color(0xFFCBD5A8)
-val OliveOnSecondaryFixedVariant = NaturalOnSecondaryContainer
+val OliveSecondary = DarkOliveAccent
+val OliveOnSecondary = DarkOliveText
+val OliveSecondaryContainer = DarkOliveSurfaceVariant
+val OliveOnSecondaryContainer = DarkOliveTextSecondary
+val OliveSecondaryFixed = DarkOliveSecondary
+val OliveSecondaryFixedDim = DarkOliveSurface
+val OliveOnSecondaryFixedVariant = DarkOliveTextSecondary
 
-val OliveTertiary = NaturalTertiary
-val OliveOnTertiary = NaturalOnTertiary
-val OliveTertiaryContainer = NaturalTertiaryContainer
-val OliveOnTertiaryContainer = NaturalOnTertiaryContainer
-val OliveTertiaryFixed = NaturalTertiaryContainer
-val OliveTertiaryFixedDim = Color(0xFFE8CAAF)
+val OliveTertiary = DarkOlivePrimary
+val OliveOnTertiary = DarkOliveOnPrimary
+val OliveTertiaryContainer = DarkOliveSecondary
+val OliveOnTertiaryContainer = DarkOliveText
+val OliveTertiaryFixed = DarkOliveSecondary
+val OliveTertiaryFixedDim = DarkOliveSurface
 
-val OliveBackground = NaturalBackground
-val OliveOnBackground = NaturalOnBackground
-val OliveSurface = NaturalSurface
-val OliveOnSurface = NaturalOnSurface
-val OliveSurfaceVariant = NaturalSurfaceVariant
-val OliveOnSurfaceVariant = NaturalOnSurfaceVariant
+val OliveBackground = DarkOliveBackground
+val OliveOnBackground = DarkOliveText
+val OliveSurface = DarkOliveSurface
+val OliveOnSurface = DarkOliveText
+val OliveSurfaceVariant = DarkOliveSurfaceVariant
+val OliveOnSurfaceVariant = DarkOliveTextSecondary
 
-val OliveSurfaceContainerLowest = NaturalSurfaceContainerLowest
-val OliveSurfaceContainerLow = NaturalSurfaceContainerLow
-val OliveSurfaceContainer = NaturalSurfaceContainer
-val OliveSurfaceContainerHigh = NaturalSurfaceContainerHigh
-val OliveSurfaceContainerHighest = NaturalSurfaceContainerHighest
+val OliveSurfaceContainerLowest = DarkOliveSecondary
+val OliveSurfaceContainerLow = DarkOliveSurface
+val OliveSurfaceContainer = DarkOliveSurfaceVariant
+val OliveSurfaceContainerHigh = DarkOliveSecondary
+val OliveSurfaceContainerHighest = Color(0xFF324222)
 
-val OliveOutline = NaturalOutline
-val OliveOutlineVariant = NaturalOutlineVariant
+val OliveOutline = Color(0xFF435332)
+val OliveOutlineVariant = DarkOliveCardBorder
 val OliveError = NaturalError
 val OliveOnError = NaturalOnError
 
 val OliveBottomNavBg = NaturalBottomNavBg
 val OliveBottomNavActivePill = NaturalBottomNavActivePill
-
-

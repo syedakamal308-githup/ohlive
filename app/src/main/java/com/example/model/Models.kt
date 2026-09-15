@@ -162,6 +162,7 @@ data class User(
   val name: String,
   val username: String = "@user",
   val phone: String = "",
+  val normalizedPhone: String = "",
   val countryFlag: String = "🌐",
   val country: String = "United States",
   val avatarUrl: String,

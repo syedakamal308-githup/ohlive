@@ -55,10 +55,13 @@ import com.example.ui.screens.LoginAndAuthScreen
 import com.example.ui.screens.PlayableChessGame
 import com.example.ui.screens.PlayableLudoGame
 import com.example.ui.screens.PlayableSnakeGame
+import com.example.ui.screens.RealLudoScreen
 import com.example.ui.screens.ProfileScreen
 import com.example.ui.screens.RoomsScreen
 import com.example.ui.screens.VideoCallScreen
 import com.example.ui.screens.VoiceCallScreen
+import androidx.compose.ui.graphics.Color
+import com.example.ui.components.OliveBubbleBackground
 import com.example.ui.theme.MyApplicationTheme
 import com.example.ui.theme.NaturalBackground
 
@@ -67,17 +70,26 @@ class MainActivity : ComponentActivity() {
 
   override fun onCreate(savedInstanceState: Bundle?) {
     super.onCreate(savedInstanceState)
-    enableEdgeToEdge()
+    enableEdgeToEdge(
+      statusBarStyle = androidx.activity.SystemBarStyle.dark(
+        android.graphics.Color.parseColor("#17210F")
+      ),
+      navigationBarStyle = androidx.activity.SystemBarStyle.dark(
+        android.graphics.Color.parseColor("#17210F")
+      ),
+    )
     com.example.data.api.BackendConfig.init(applicationContext)
     com.example.data.FirebaseBackendService.initialize(applicationContext)
     viewModel.initializeSession(SessionManager(this))
     setContent {
       val uiState by viewModel.uiState.collectAsStateWithLifecycle()
       MyApplicationTheme(darkTheme = uiState.isDarkTheme) {
-        OliveApp(
-          uiState = uiState,
-          viewModel = viewModel,
-        )
+        OliveBubbleBackground(modifier = Modifier.fillMaxSize()) {
+          OliveApp(
+            uiState = uiState,
+            viewModel = viewModel,
+          )
+        }
       }
     }
   }
@@ -129,14 +141,18 @@ fun OliveApp(
         )
       }
       GameType.LUDO_2P -> {
-        PlayableLudoGame(
+        RealLudoScreen(
+          currentUserId = uiState.currentUser.id,
+          activeGameRoom = uiState.activeGameRoom,
           isFourPlayer = false,
           onBack = { viewModel.exitGame() },
           onSendReaction = { emoji -> viewModel.sendGameReaction(emoji) },
         )
       }
       GameType.LUDO_4P -> {
-        PlayableLudoGame(
+        RealLudoScreen(
+          currentUserId = uiState.currentUser.id,
+          activeGameRoom = uiState.activeGameRoom,
           isFourPlayer = true,
           onBack = { viewModel.exitGame() },
           onSendReaction = { emoji -> viewModel.sendGameReaction(emoji) },
@@ -181,7 +197,7 @@ fun OliveApp(
     Scaffold(
       modifier = Modifier.fillMaxSize(),
       contentWindowInsets = WindowInsets(0, 0, 0, 0),
-      containerColor = NaturalBackground,
+      containerColor = Color.Transparent,
       topBar = {
         OliveTopAppBar(
           hasUnreadNotifications = uiState.notifications.any { it.isUnread },
@@ -217,6 +233,7 @@ fun OliveApp(
             val context = LocalContext.current
             FriendsScreen(
               friends = uiState.friends,
+              currentUser = uiState.currentUser,
               closeFriends = uiState.closeFriends,
               besties = uiState.besties,
               pendingContacts = uiState.pendingContacts,

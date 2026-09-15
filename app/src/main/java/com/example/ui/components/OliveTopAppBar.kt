@@ -43,7 +43,7 @@ fun OliveTopAppBar(
   Box(
     modifier = modifier
       .fillMaxWidth()
-      .background(MaterialTheme.colorScheme.background)
+      .background(Color.Transparent)
       .statusBarsPadding()
       .height(68.dp)
       .padding(horizontal = 20.dp),

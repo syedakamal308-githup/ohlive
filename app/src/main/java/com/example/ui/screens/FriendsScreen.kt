@@ -70,6 +70,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import kotlinx.coroutines.launch
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -114,6 +115,7 @@ import com.example.ui.theme.NaturalSecondaryContainer
 @Composable
 fun FriendsScreen(
   friends: List<User>,
+  currentUser: User? = null,
   closeFriends: List<User> = emptyList(),
   besties: List<User> = emptyList(),
   pendingContacts: List<User> = emptyList(),
@@ -1201,13 +1203,20 @@ fun FriendsScreen(
     }
   }
 
-  // Dialog for direct phone addition / username search
+  // Dialog for direct phone addition / user search with full verification flow
   if (showAddFriendDialog) {
     AddFriendDialog(
+      currentUser = currentUser,
       onDismiss = { showAddFriendDialog = false },
       onSubmit = { phone ->
         onAddFriendSubmit(phone)
+      },
+      onChatWithFriend = { friendUser ->
         showAddFriendDialog = false
+        onChatWithFriend(friendUser)
+      },
+      onFriendAdded = {
+        onRefreshContactsClick()
       },
       onScanQr = {
         showAddFriendDialog = false
@@ -2014,13 +2023,21 @@ fun FriendItemCard(
 
 @Composable
 fun AddFriendDialog(
+  currentUser: User? = null,
   onDismiss: () -> Unit,
-  onSubmit: (String) -> Unit,
-  onScanQr: () -> Unit,
+  onSubmit: (String) -> Unit = {},
+  onChatWithFriend: (User) -> Unit = {},
+  onFriendAdded: () -> Unit = {},
+  onScanQr: () -> Unit = {},
 ) {
   var selectedCountry by remember { mutableStateOf(RealBackendRepository.countries.first()) }
   var showCountryDropdown by remember { mutableStateOf(false) }
   var phoneInput by remember { mutableStateOf("") }
+  var foundUser by remember { mutableStateOf<User?>(null) }
+  var isSearching by remember { mutableStateOf(false) }
+  var searchError by remember { mutableStateOf<String?>(null) }
+  var isFriendAdded by remember { mutableStateOf(false) }
+  val coroutineScope = androidx.compose.runtime.rememberCoroutineScope()
 
   AlertDialog(
     onDismissRequest = onDismiss,
@@ -2032,111 +2049,245 @@ fun AddFriendDialog(
         horizontalArrangement = Arrangement.spacedBy(8.dp),
       ) {
         Icon(Icons.Filled.PersonAdd, contentDescription = null, tint = NaturalPrimary)
-        Text("Add Contact", fontWeight = FontWeight.Bold, color = NaturalPrimary)
+        Text(if (foundUser == null) "Add Friend" else "Friend Found", fontWeight = FontWeight.Bold, color = NaturalPrimary)
       }
     },
     text = {
       Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
-        Text(
-          "Enter phone number. Chat unlocks only when both of you have saved each other's phone numbers.",
-          style = MaterialTheme.typography.bodySmall.copy(color = NaturalOnSurfaceVariant),
-        )
+        if (foundUser == null) {
+          Text(
+            "Enter friend's registered phone number to find their OLIVE profile.",
+            style = MaterialTheme.typography.bodySmall.copy(color = NaturalOnSurfaceVariant),
+          )
 
-        Text(
-          "Phone Number",
-          fontWeight = FontWeight.SemiBold,
-          fontSize = 12.sp,
-          color = NaturalPrimary,
-        )
+          Text(
+            "Phone Number",
+            fontWeight = FontWeight.SemiBold,
+            fontSize = 12.sp,
+            color = NaturalPrimary,
+          )
 
-        Row(
-          modifier = Modifier.fillMaxWidth(),
-          horizontalArrangement = Arrangement.spacedBy(8.dp),
-          verticalAlignment = Alignment.CenterVertically,
-        ) {
-          Box {
-            OutlinedButton(
-              onClick = { showCountryDropdown = true },
-              shape = RoundedCornerShape(14.dp),
-              border = androidx.compose.foundation.BorderStroke(1.dp, NaturalCardBorder),
-              contentPadding = PaddingValues(horizontal = 10.dp, vertical = 12.dp),
-            ) {
-              Text("${selectedCountry.flag} ${selectedCountry.dialCode}")
+          Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+          ) {
+            Box {
+              OutlinedButton(
+                onClick = { showCountryDropdown = true },
+                shape = RoundedCornerShape(14.dp),
+                border = androidx.compose.foundation.BorderStroke(1.dp, NaturalCardBorder),
+                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 12.dp),
+              ) {
+                Text("${selectedCountry.flag} ${selectedCountry.dialCode}")
+              }
+
+              DropdownMenu(
+                expanded = showCountryDropdown,
+                onDismissRequest = { showCountryDropdown = false },
+              ) {
+                RealBackendRepository.countries.forEach { country ->
+                  DropdownMenuItem(
+                    text = { Text("${country.flag} ${country.name} (${country.dialCode})") },
+                    onClick = {
+                      selectedCountry = country
+                      showCountryDropdown = false
+                    },
+                  )
+                }
+              }
             }
 
-            DropdownMenu(
-              expanded = showCountryDropdown,
-              onDismissRequest = { showCountryDropdown = false },
+            OutlinedTextField(
+              value = phoneInput,
+              onValueChange = {
+                phoneInput = it.filter { char -> char.isDigit() }
+                searchError = null
+              },
+              placeholder = { Text("300 1234567") },
+              singleLine = true,
+              keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone),
+              shape = RoundedCornerShape(14.dp),
+              colors = OutlinedTextFieldDefaults.colors(
+                focusedBorderColor = NaturalPrimary,
+                unfocusedBorderColor = NaturalCardBorder,
+              ),
+              modifier = Modifier
+                .weight(1f)
+                .testTag("add_contact_phone_input"),
+            )
+          }
+
+          if (searchError != null) {
+            Surface(
+              shape = RoundedCornerShape(12.dp),
+              color = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.5f),
+              modifier = Modifier.fillMaxWidth(),
             ) {
-              RealBackendRepository.countries.forEach { country ->
-                DropdownMenuItem(
-                  text = { Text("${country.flag} ${country.name} (${country.dialCode})") },
-                  onClick = {
-                    selectedCountry = country
-                    showCountryDropdown = false
-                  },
+              Row(
+                modifier = Modifier.padding(12.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+              ) {
+                Icon(Icons.Filled.Warning, contentDescription = null, tint = MaterialTheme.colorScheme.error)
+                Text(
+                  searchError ?: "",
+                  fontSize = 12.sp,
+                  color = MaterialTheme.colorScheme.onErrorContainer,
+                  lineHeight = 16.sp,
                 )
               }
             }
           }
-
-          OutlinedTextField(
-            value = phoneInput,
-            onValueChange = {
-              phoneInput = it.filter { char -> char.isDigit() }
-            },
-            placeholder = { Text("300 1234567") },
-            singleLine = true,
-            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone),
-            shape = RoundedCornerShape(14.dp),
-            colors = OutlinedTextFieldDefaults.colors(
-              focusedBorderColor = NaturalPrimary,
-              unfocusedBorderColor = NaturalCardBorder,
-            ),
-            modifier = Modifier
-              .weight(1f)
-              .testTag("add_contact_phone_input"),
-          )
-        }
-
-        Surface(
-          shape = RoundedCornerShape(12.dp),
-          color = Color(0xFFF8F9FA),
-          border = androidx.compose.foundation.BorderStroke(1.dp, NaturalCardBorder),
-          modifier = Modifier.fillMaxWidth(),
-        ) {
-          Column(
-            modifier = Modifier.padding(12.dp),
-            verticalArrangement = Arrangement.spacedBy(4.dp),
+        } else {
+          // Display found user's real profile with selected anime PFP
+          Surface(
+            shape = RoundedCornerShape(16.dp),
+            color = Color(0xFFF7F8F0),
+            border = androidx.compose.foundation.BorderStroke(1.dp, NaturalPrimaryContainer),
+            modifier = Modifier.fillMaxWidth(),
           ) {
-            Text(
-              "🔒 Privacy & Matching Rule:",
-              fontWeight = FontWeight.Bold,
-              fontSize = 11.sp,
-              color = NaturalPrimary,
-            )
-            Text(
-              "• If not registered: 'This phone number isn't registered on the app.'\n• If registered: Contact saved. Unlocks as soon as they have your number saved too.\n• No public directory or stranger lookup.",
-              fontSize = 11.sp,
-              color = NaturalOnSurfaceVariant,
-              lineHeight = 15.sp,
-            )
+            Column(
+              modifier = Modifier
+                .fillMaxWidth()
+                .padding(16.dp),
+              horizontalAlignment = Alignment.CenterHorizontally,
+              verticalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+              Box(
+                modifier = Modifier
+                  .size(80.dp)
+                  .clip(CircleShape)
+                  .border(2.dp, NaturalPrimary, CircleShape),
+              ) {
+                AsyncImage(
+                  model = foundUser?.avatarUrl,
+                  contentDescription = foundUser?.profilePfpName,
+                  modifier = Modifier.fillMaxSize(),
+                  contentScale = ContentScale.Crop,
+                )
+              }
+
+              Text(
+                foundUser?.name ?: "User",
+                fontWeight = FontWeight.Bold,
+                fontSize = 18.sp,
+                color = NaturalPrimary,
+              )
+
+              Text(
+                foundUser?.username ?: "@user",
+                fontSize = 13.sp,
+                color = NaturalOnSurfaceVariant,
+              )
+
+              if (!foundUser?.profilePfpName.isNullOrBlank()) {
+                Surface(
+                  shape = RoundedCornerShape(8.dp),
+                  color = NaturalPrimaryContainer,
+                  contentColor = NaturalPrimary,
+                ) {
+                  Text(
+                    "PFP: ${foundUser?.profilePfpName} • ${foundUser?.animeAvatarCategory}",
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                  )
+                }
+              }
+
+              if (isFriendAdded) {
+                Text(
+                  "🎉 You and ${foundUser?.name} are now friends!",
+                  color = NaturalPrimary,
+                  fontWeight = FontWeight.Bold,
+                  fontSize = 13.sp,
+                  textAlign = TextAlign.Center,
+                )
+              }
+            }
           }
         }
       }
     },
     confirmButton = {
-      Button(
-        onClick = {
-          val fullNumber = "${selectedCountry.dialCode}${phoneInput.trim()}"
-          onSubmit(fullNumber)
-        },
-        enabled = phoneInput.isNotBlank(),
-        shape = RoundedCornerShape(12.dp),
-        colors = ButtonDefaults.buttonColors(containerColor = NaturalPrimary),
-        modifier = Modifier.testTag("add_contact_continue_button"),
-      ) {
-        Text("CONTINUE", fontWeight = FontWeight.Bold)
+      if (foundUser == null) {
+        Button(
+          onClick = {
+            val rawFull = "${selectedCountry.dialCode}${phoneInput.trim()}"
+            val normalized = RealBackendRepository.normalizePhone(rawFull)
+            isSearching = true
+            searchError = null
+            coroutineScope.launch {
+              try {
+                android.util.Log.i("OLIVE_NETWORK", "[API_BASE_URL] Target backend: ${com.example.data.api.BackendConfig.getBaseUrl()}")
+                android.util.Log.i("OLIVE_NETWORK", "[FRIEND_SEARCH_REQUEST] Searching phone='$rawFull', normalized='$normalized'")
+                val currentId = currentUser?.id ?: ""
+                val matched = RealBackendRepository.searchByPhone(currentId, normalized)
+                  ?: RealBackendRepository.findAccountByPhone(normalized)
+
+                if (matched != null) {
+                  android.util.Log.i("OLIVE_NETWORK", "[FRIEND_SEARCH_SUCCESS] Found registered user: id=${matched.id}, name='${matched.name}', username='${matched.username}'")
+                  foundUser = matched
+                  searchError = null
+                } else {
+                  android.util.Log.w("OLIVE_NETWORK", "[FRIEND_SEARCH_FAILED] User not found for phone: '$rawFull'")
+                  searchError = "Account not found. Make sure your friend has registered with OLIVE."
+                  foundUser = null
+                }
+              } catch (e: java.net.UnknownHostException) {
+                android.util.Log.e("OLIVE_NETWORK", "[DNS_ERROR] Failed resolving host: ${e.message}")
+                searchError = "OLIVE server is unavailable. Please try again."
+              } catch (e: java.net.ConnectException) {
+                android.util.Log.e("OLIVE_NETWORK", "[BACKEND_UNAVAILABLE] Failed connecting to backend: ${e.message}")
+                searchError = "OLIVE server is unavailable. Please try again."
+              } catch (e: Exception) {
+                android.util.Log.e("OLIVE_NETWORK", "[NETWORK_ERROR] Failure during search: ${e.message}")
+                searchError = "OLIVE server is unavailable. Please try again."
+              } finally {
+                isSearching = false
+              }
+            }
+          },
+          enabled = phoneInput.isNotBlank() && !isSearching,
+          shape = RoundedCornerShape(12.dp),
+          colors = ButtonDefaults.buttonColors(containerColor = NaturalPrimary),
+          modifier = Modifier.testTag("add_contact_search_button"),
+        ) {
+          if (isSearching) {
+            CircularProgressIndicator(modifier = Modifier.size(16.dp), color = Color.White, strokeWidth = 2.dp)
+          } else {
+            Text("SEARCH FRIEND", fontWeight = FontWeight.Bold)
+          }
+        }
+      } else if (!isFriendAdded) {
+        Button(
+          onClick = {
+            foundUser?.let { target ->
+              val myId = currentUser?.id ?: ""
+              RealBackendRepository.addFriendDirect(myId, target.id)
+              isFriendAdded = true
+              onFriendAdded()
+            }
+          },
+          shape = RoundedCornerShape(12.dp),
+          colors = ButtonDefaults.buttonColors(containerColor = NaturalPrimary),
+          modifier = Modifier.testTag("add_friend_confirm_button"),
+        ) {
+          Text("ADD FRIEND 🌿", fontWeight = FontWeight.Bold)
+        }
+      } else {
+        Button(
+          onClick = {
+            foundUser?.let { onChatWithFriend(it) }
+            onDismiss()
+          },
+          shape = RoundedCornerShape(12.dp),
+          colors = ButtonDefaults.buttonColors(containerColor = NaturalPrimary),
+          modifier = Modifier.testTag("start_chat_after_add_button"),
+        ) {
+          Text("START CHAT 💬", fontWeight = FontWeight.Bold)
+        }
       }
     },
     dismissButton = {
@@ -2144,7 +2295,7 @@ fun AddFriendDialog(
         onClick = onDismiss,
         shape = RoundedCornerShape(12.dp),
       ) {
-        Text("CANCEL")
+        Text(if (isFriendAdded) "CLOSE" else "CANCEL")
       }
     },
   )
