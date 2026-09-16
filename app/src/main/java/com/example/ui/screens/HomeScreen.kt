@@ -24,6 +24,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowForward
 import androidx.compose.material.icons.automirrored.filled.Login
+import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.AddCircle
 import androidx.compose.material.icons.filled.Code
 import androidx.compose.material.icons.filled.Group
@@ -310,8 +311,8 @@ fun OnlineNowSection(
             modifier = Modifier
               .size(64.dp)
               .clip(CircleShape)
-              .border(2.dp, Color.White, CircleShape)
-              .background(NaturalSecondaryContainer),
+              .border(1.5.dp, com.example.ui.theme.DarkOliveCardBorder, CircleShape)
+              .background(com.example.ui.theme.DarkOliveSecondary),
             contentAlignment = Alignment.Center,
           ) {
             AsyncImage(
@@ -328,16 +329,16 @@ fun OnlineNowSection(
           // Active online green badge
           Box(
             modifier = Modifier
-              .size(16.dp)
+              .size(14.dp)
               .align(Alignment.BottomEnd)
-              .border(2.dp, Color.White, CircleShape)
+              .border(1.5.dp, com.example.ui.theme.DarkOliveSecondary, CircleShape)
               .clip(CircleShape)
               .background(NaturalPrimary),
           )
         }
       }
 
-      // More button (+ ... horizontally)
+      // More button direct icon
       item {
         Box(
           modifier = Modifier
@@ -350,14 +351,14 @@ fun OnlineNowSection(
             modifier = Modifier
               .size(64.dp)
               .clip(CircleShape)
-              .border(2.dp, Color.White, CircleShape)
-              .background(NaturalSecondaryContainer),
+              .border(1.5.dp, com.example.ui.theme.DarkOliveCardBorder, CircleShape)
+              .background(com.example.ui.theme.DarkOliveSecondary),
             contentAlignment = Alignment.Center,
           ) {
             Icon(
               imageVector = Icons.Filled.MoreHoriz,
               contentDescription = "More Online Users",
-              tint = NaturalPrimary,
+              tint = com.example.ui.theme.DarkOliveText,
               modifier = Modifier.size(28.dp),
             )
           }
@@ -428,7 +429,7 @@ fun BestiesSection(
             .testTag("bestie_card_${bestie.id}"),
           shape = RoundedCornerShape(24.dp),
           colors = CardDefaults.cardColors(
-            containerColor = Color.White,
+            containerColor = com.example.ui.theme.DarkOliveSecondary,
           ),
         ) {
           Column(
@@ -560,7 +561,7 @@ fun RoomCard(
       .testTag("room_card_${room.id}"),
     shape = RoundedCornerShape(28.dp),
     colors = CardDefaults.cardColors(
-      containerColor = Color.White,
+      containerColor = com.example.ui.theme.DarkOliveSecondary,
     ),
   ) {
     Column(
@@ -579,21 +580,6 @@ fun RoomCard(
         val isMusic = room.iconType == "music_note"
         val isCode = room.iconType == "code"
 
-        // Using Natural Tones accent containers (Sage #F3F4E9 or Terracotta #F9F0E8)
-        val iconBg = when {
-          isGaming -> NaturalTertiaryContainer
-          isMusic -> NaturalTertiaryContainer
-          isCode -> NaturalSecondaryContainer
-          else -> NaturalSecondaryContainer
-        }
-
-        val iconTint = when {
-          isGaming -> NaturalTertiary
-          isMusic -> NaturalTertiary
-          isCode -> NaturalPrimary
-          else -> NaturalPrimary
-        }
-
         val iconVector: ImageVector = when {
           isGaming -> Icons.Filled.SportsEsports
           isMusic -> Icons.Filled.MusicNote
@@ -601,20 +587,13 @@ fun RoomCard(
           else -> Icons.Filled.Public
         }
 
-        Box(
-          modifier = Modifier
-            .size(44.dp)
-            .clip(RoundedCornerShape(16.dp))
-            .background(iconBg),
-          contentAlignment = Alignment.Center,
-        ) {
-          Icon(
-            imageVector = iconVector,
-            contentDescription = room.title,
-            tint = iconTint,
-            modifier = Modifier.size(24.dp),
-          )
-        }
+        // Direct icon without container box
+        Icon(
+          imageVector = iconVector,
+          contentDescription = room.title,
+          tint = com.example.ui.theme.DarkOliveAccent,
+          modifier = Modifier.size(28.dp),
+        )
 
         // Live member count pill
         Surface(
@@ -700,74 +679,71 @@ fun QuickActionsSection(
 ) {
   Row(
     modifier = modifier.fillMaxWidth(),
-    horizontalArrangement = Arrangement.spacedBy(14.dp),
+    horizontalArrangement = Arrangement.spacedBy(12.dp),
   ) {
-    // Create Room Button
-    OutlinedButton(
+    // Create Room Button - Compact Olive Primary Button
+    Button(
       onClick = onCreateRoomClick,
-      shape = RoundedCornerShape(22.dp),
-      border = androidx.compose.foundation.BorderStroke(1.dp, NaturalCardBorder),
-      colors = ButtonDefaults.outlinedButtonColors(
-        containerColor = Color.White,
-        contentColor = NaturalPrimary,
+      shape = RoundedCornerShape(16.dp),
+      colors = ButtonDefaults.buttonColors(
+        containerColor = com.example.ui.theme.DarkOliveAccent,
+        contentColor = Color.White,
       ),
+      contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp),
       modifier = Modifier
         .weight(1f)
-        .height(78.dp)
-        .shadow(2.dp, RoundedCornerShape(22.dp), ambientColor = Color(0x105C612D))
+        .height(44.dp)
         .testTag("quick_action_create_room"),
     ) {
-      Column(
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(6.dp),
+      Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
       ) {
         Icon(
-          imageVector = Icons.Filled.AddCircle,
+          imageVector = Icons.Filled.Add,
           contentDescription = null,
-          modifier = Modifier.size(26.dp),
-          tint = NaturalPrimary,
+          modifier = Modifier.size(18.dp),
+          tint = Color.White,
         )
         Text(
           text = "Create Room",
-          style = MaterialTheme.typography.labelMedium.copy(
-            fontWeight = FontWeight.Bold,
-            color = NaturalPrimary,
-          ),
+          fontWeight = FontWeight.Bold,
+          fontSize = 13.sp,
+          color = Color.White,
         )
       }
     }
 
-    // Join Room Button
+    // Join Room Button - Clean subtle secondary button (no white background)
     OutlinedButton(
       onClick = onJoinRoomClick,
-      shape = RoundedCornerShape(22.dp),
-      border = androidx.compose.foundation.BorderStroke(1.dp, NaturalCardBorder),
+      shape = RoundedCornerShape(16.dp),
+      border = androidx.compose.foundation.BorderStroke(1.dp, com.example.ui.theme.DarkOliveAccent.copy(alpha = 0.5f)),
       colors = ButtonDefaults.outlinedButtonColors(
-        containerColor = Color.White,
-        contentColor = NaturalPrimary,
+        containerColor = Color.Transparent,
+        contentColor = com.example.ui.theme.DarkOliveText,
       ),
+      contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp),
       modifier = Modifier
         .weight(1f)
-        .height(78.dp)
-        .shadow(2.dp, RoundedCornerShape(22.dp), ambientColor = Color(0x105C612D))
+        .height(44.dp)
         .testTag("quick_action_join_room"),
     ) {
-      Column(
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(6.dp),
+      Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
       ) {
         Icon(
           imageVector = Icons.AutoMirrored.Filled.Login,
           contentDescription = null,
-          modifier = Modifier.size(26.dp),
-          tint = NaturalPrimary,
+          modifier = Modifier.size(18.dp),
+          tint = com.example.ui.theme.DarkOliveAccent,
         )
         Text(
           text = "Join Room",
-          style = MaterialTheme.typography.labelMedium.copy(
-            fontWeight = FontWeight.Bold,
-            color = NaturalPrimary,
-          ),
+          fontWeight = FontWeight.Bold,
+          fontSize = 13.sp,
+          color = com.example.ui.theme.DarkOliveText,
         )
       }
     }

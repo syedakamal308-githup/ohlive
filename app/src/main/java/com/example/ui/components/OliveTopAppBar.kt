@@ -2,6 +2,7 @@ package com.example.ui.components
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -15,6 +16,8 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Eco
 import androidx.compose.material.icons.filled.Notifications
+import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -28,6 +31,9 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.example.ui.theme.DarkOliveAccent
+import com.example.ui.theme.DarkOlivePrimary
+import com.example.ui.theme.DarkOliveText
 import com.example.ui.theme.NaturalCardBorder
 import com.example.ui.theme.NaturalOnBackground
 import com.example.ui.theme.NaturalPrimary
@@ -36,6 +42,8 @@ import com.example.ui.theme.NaturalTertiary
 @Composable
 fun OliveTopAppBar(
   hasUnreadNotifications: Boolean = true,
+  onSettingsClick: (() -> Unit)? = null,
+  onSearchClick: (() -> Unit)? = null,
   onEcoClick: () -> Unit = {},
   onNotificationsClick: () -> Unit = {},
   modifier: Modifier = Modifier,
@@ -46,7 +54,7 @@ fun OliveTopAppBar(
       .background(Color.Transparent)
       .statusBarsPadding()
       .height(68.dp)
-      .padding(horizontal = 20.dp),
+      .padding(horizontal = 16.dp),
     contentAlignment = Alignment.Center,
   ) {
     Row(
@@ -55,27 +63,19 @@ fun OliveTopAppBar(
         .height(56.dp),
       verticalAlignment = Alignment.CenterVertically,
     ) {
-      // Left Eco button with Natural Tones rounded pill container
-      Box(
+      // Left Settings / Eco direct button - clean, transparent, no container box
+      IconButton(
+        onClick = onSettingsClick ?: onEcoClick,
         modifier = Modifier
           .size(44.dp)
-          .clip(CircleShape)
-          .background(NaturalPrimary.copy(alpha = 0.08f)),
-        contentAlignment = Alignment.Center,
+          .testTag("top_app_bar_eco_button"),
       ) {
-        IconButton(
-          onClick = onEcoClick,
-          modifier = Modifier
-            .size(44.dp)
-            .testTag("top_app_bar_eco_button"),
-        ) {
-          Icon(
-            imageVector = Icons.Filled.Eco,
-            contentDescription = "Olive Lounge Eco Philosophy",
-            tint = NaturalPrimary,
-            modifier = Modifier.size(22.dp),
-          )
-        }
+        Icon(
+          imageVector = if (onSettingsClick != null) Icons.Filled.Settings else Icons.Filled.Eco,
+          contentDescription = if (onSettingsClick != null) "Settings" else "Olive Lounge Eco Philosophy",
+          tint = DarkOliveText,
+          modifier = Modifier.size(24.dp),
+        )
       }
 
       // Center Title & Eyebrow Subtitle (Sanctuary / Lounge)
@@ -90,7 +90,7 @@ fun OliveTopAppBar(
             fontSize = 20.sp,
             letterSpacing = (-0.5).sp,
           ),
-          color = NaturalOnBackground,
+          color = DarkOliveText,
           modifier = Modifier.testTag("top_app_bar_title"),
         )
         Text(
@@ -100,18 +100,31 @@ fun OliveTopAppBar(
             fontSize = 9.sp,
             letterSpacing = 2.sp,
           ),
-          color = NaturalPrimary,
+          color = DarkOlivePrimary,
         )
       }
 
-      // Right Notifications button with terracotta badge
-      Box(
-        modifier = Modifier
-          .size(44.dp)
-          .clip(CircleShape)
-          .background(NaturalPrimary.copy(alpha = 0.08f)),
-        contentAlignment = Alignment.Center,
+      // Right action buttons - direct Search and Notifications without white boxes
+      Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(2.dp),
       ) {
+        if (onSearchClick != null) {
+          IconButton(
+            onClick = onSearchClick,
+            modifier = Modifier
+              .size(44.dp)
+              .testTag("top_app_bar_search_button"),
+          ) {
+            Icon(
+              imageVector = Icons.Filled.Search,
+              contentDescription = "Search",
+              tint = DarkOliveText,
+              modifier = Modifier.size(24.dp),
+            )
+          }
+        }
+
         IconButton(
           onClick = onNotificationsClick,
           modifier = Modifier
@@ -122,8 +135,8 @@ fun OliveTopAppBar(
             Icon(
               imageVector = Icons.Filled.Notifications,
               contentDescription = "Notifications",
-              tint = NaturalOnBackground,
-              modifier = Modifier.size(22.dp),
+              tint = DarkOliveText,
+              modifier = Modifier.size(24.dp),
             )
             if (hasUnreadNotifications) {
               Box(
@@ -131,7 +144,7 @@ fun OliveTopAppBar(
                   .size(8.dp)
                   .offset(x = 6.dp, y = (-6).dp)
                   .clip(CircleShape)
-                  .background(NaturalTertiary)
+                  .background(DarkOliveAccent)
                   .testTag("notification_badge_dot"),
               )
             }

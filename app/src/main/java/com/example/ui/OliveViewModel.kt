@@ -1349,9 +1349,16 @@ class OliveViewModel : ViewModel() {
 
   // --- Games Engine ---
   fun launchGame(gameType: GameType) {
+    val currentUserId = _uiState.value.currentUser.id
+    val room = if (gameType == GameType.TIC_TAC_TOE && _uiState.value.activeGameRoom == null) {
+      RealBackendRepository.createGameRoom(currentUserId, gameType, _uiState.value.gameTargetUser)
+    } else {
+      _uiState.value.activeGameRoom
+    }
     _uiState.update {
       it.copy(
         activeGameType = gameType,
+        activeGameRoom = room,
         activeChatUser = null,
         activeLiveRoom = null,
       )
@@ -1359,7 +1366,12 @@ class OliveViewModel : ViewModel() {
   }
 
   fun exitGame() {
-    _uiState.update { it.copy(activeGameType = null) }
+    val room = _uiState.value.activeGameRoom
+    val currentUserId = _uiState.value.currentUser.id
+    if (room != null && room.gameType == GameType.TIC_TAC_TOE) {
+      RealBackendRepository.leaveGameRoom(room.roomId, currentUserId)
+    }
+    _uiState.update { it.copy(activeGameType = null, activeGameRoom = null) }
   }
 
   fun sendGameReaction(emoji: String) {

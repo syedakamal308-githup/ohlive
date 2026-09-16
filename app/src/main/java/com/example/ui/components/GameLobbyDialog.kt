@@ -89,7 +89,7 @@ fun CreateGameSelectionDialog(
   AlertDialog(
     onDismissRequest = onDismiss,
     shape = RoundedCornerShape(26.dp),
-    containerColor = Color.White,
+    containerColor = com.example.ui.theme.DarkOliveSecondary,
     modifier = modifier.testTag("create_game_selection_dialog"),
     title = {
       Row(
@@ -183,7 +183,7 @@ fun GameLobbyDialog(
   AlertDialog(
     onDismissRequest = onDismiss,
     shape = RoundedCornerShape(26.dp),
-    containerColor = Color.White,
+    containerColor = com.example.ui.theme.DarkOliveSecondary,
     modifier = modifier.testTag("game_lobby_dialog"),
     title = {
       Row(
@@ -327,7 +327,7 @@ fun GameLobbyDialog(
             } else {
               Card(
                 shape = RoundedCornerShape(14.dp),
-                colors = CardDefaults.cardColors(containerColor = Color.White),
+                colors = CardDefaults.cardColors(containerColor = com.example.ui.theme.DarkOliveSecondary),
                 border = androidx.compose.foundation.BorderStroke(1.dp, Color(0xFFE0E0E0)),
                 modifier = Modifier.fillMaxWidth(),
               ) {
@@ -402,7 +402,7 @@ fun JoinGameCodeDialog(
   AlertDialog(
     onDismissRequest = onDismiss,
     shape = RoundedCornerShape(26.dp),
-    containerColor = Color.White,
+    containerColor = com.example.ui.theme.DarkOliveSecondary,
     modifier = modifier.testTag("join_game_code_dialog"),
     title = {
       Text(

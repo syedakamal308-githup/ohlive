@@ -174,8 +174,8 @@ fun AnimeAvatarGalleryDialog(
             singleLine = true,
             shape = RoundedCornerShape(16.dp),
             colors = OutlinedTextFieldDefaults.colors(
-              focusedContainerColor = Color.White,
-              unfocusedContainerColor = Color.White,
+              focusedContainerColor = com.example.ui.theme.DarkOliveSecondary,
+              unfocusedContainerColor = com.example.ui.theme.DarkOliveSecondary,
               focusedBorderColor = NaturalPrimary,
               unfocusedBorderColor = NaturalCardBorder,
             ),
@@ -205,7 +205,7 @@ fun AnimeAvatarGalleryDialog(
                 colors = FilterChipDefaults.filterChipColors(
                   selectedContainerColor = NaturalPrimary,
                   selectedLabelColor = Color.White,
-                  containerColor = Color.White,
+                  containerColor = com.example.ui.theme.DarkOliveSecondary,
                   labelColor = NaturalPrimary,
                 ),
                 border = FilterChipDefaults.filterChipBorder(
@@ -257,7 +257,7 @@ fun AnimeAvatarGalleryDialog(
               val isCurrent = currentAvatar?.id == avatar.id || currentAvatar?.name == avatar.name
               Card(
                 shape = RoundedCornerShape(14.dp),
-                colors = CardDefaults.cardColors(containerColor = Color.White),
+                colors = CardDefaults.cardColors(containerColor = com.example.ui.theme.DarkOliveSecondary),
                 border = androidx.compose.foundation.BorderStroke(
                   width = if (isCurrent) 2.dp else 1.dp,
                   color = if (isCurrent) NaturalPrimary else NaturalCardBorder,
@@ -409,7 +409,7 @@ fun AnimeAvatarGalleryDialog(
             ) {
               Card(
                 shape = RoundedCornerShape(26.dp),
-                colors = CardDefaults.cardColors(containerColor = Color.White),
+                colors = CardDefaults.cardColors(containerColor = com.example.ui.theme.DarkOliveSecondary),
                 elevation = CardDefaults.cardElevation(defaultElevation = 10.dp),
                 modifier = Modifier
                   .fillMaxWidth(0.92f)

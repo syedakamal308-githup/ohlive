@@ -202,7 +202,7 @@ fun ConversationDetailView(
     AlertDialog(
       onDismissRequest = { showVoiceCallInfoDialog = false },
       shape = RoundedCornerShape(24.dp),
-      containerColor = Color.White,
+      containerColor = com.example.ui.theme.DarkOliveSecondary,
       title = {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
           Icon(Icons.Filled.Call, contentDescription = null, tint = NaturalPrimary)
@@ -269,7 +269,7 @@ fun ConversationDetailView(
     AlertDialog(
       onDismissRequest = { selectedMessageForAction = null },
       shape = RoundedCornerShape(24.dp),
-      containerColor = Color.White,
+      containerColor = com.example.ui.theme.DarkOliveSecondary,
       title = {
         Text("Message Options", fontWeight = FontWeight.Bold, color = NaturalPrimary, fontSize = 18.sp)
       },
@@ -422,7 +422,7 @@ fun ConversationDetailView(
     // Header Bar (PRD Section 3)
     Surface(
       modifier = Modifier.fillMaxWidth(),
-      color = Color.White,
+      color = com.example.ui.theme.DarkOliveSecondary,
       shadowElevation = 3.dp,
     ) {
       Row(
@@ -606,7 +606,7 @@ fun ConversationDetailView(
               bottomStart = if (isMe) 18.dp else 4.dp,
               bottomEnd = if (isMe) 4.dp else 18.dp,
             ),
-            color = if (isMe) NaturalPrimary else Color.White,
+            color = if (isMe) com.example.ui.theme.DarkOliveAccent else com.example.ui.theme.DarkOliveSecondary,
             border = if (!isMe) androidx.compose.foundation.BorderStroke(1.dp, NaturalCardBorder) else null,
             shadowElevation = 1.dp,
             modifier = Modifier
@@ -880,7 +880,7 @@ fun ConversationDetailView(
       Column(
         modifier = Modifier
           .fillMaxWidth()
-          .background(Color.White)
+          .background(com.example.ui.theme.DarkOliveSecondary)
           .shadow(6.dp),
       ) {
         // Reply Quote Preview Bar (PRD Section 5)
@@ -934,7 +934,7 @@ fun ConversationDetailView(
         AnimatedVisibility(visible = showEmojiTray) {
           Surface(
             modifier = Modifier.fillMaxWidth(),
-            color = Color.White,
+            color = com.example.ui.theme.DarkOliveSecondary,
             border = androidx.compose.foundation.BorderStroke(1.dp, NaturalCardBorder),
           ) {
             LazyVerticalGrid(
@@ -1090,7 +1090,7 @@ fun GifPickerDialog(
   AlertDialog(
     onDismissRequest = onDismiss,
     shape = RoundedCornerShape(24.dp),
-    containerColor = Color.White,
+    containerColor = com.example.ui.theme.DarkOliveSecondary,
     title = {
       Text("Select a GIF", fontWeight = FontWeight.Bold, color = NaturalPrimary, fontSize = 18.sp)
     },

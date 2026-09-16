@@ -156,7 +156,7 @@ fun ProfileScreen(
           .fillMaxWidth()
           .shadow(3.dp, RoundedCornerShape(26.dp), ambientColor = NaturalPrimary.copy(alpha = 0.10f)),
         shape = RoundedCornerShape(26.dp),
-        colors = CardDefaults.cardColors(containerColor = Color.White),
+        colors = CardDefaults.cardColors(containerColor = com.example.ui.theme.DarkOliveSecondary),
         border = androidx.compose.foundation.BorderStroke(1.dp, NaturalCardBorder),
       ) {
         Column(
@@ -348,7 +348,7 @@ fun ProfileScreen(
               onClick = onOpenUserSearch,
               shape = RoundedCornerShape(14.dp),
               border = androidx.compose.foundation.BorderStroke(1.dp, NaturalCardBorder),
-              colors = ButtonDefaults.outlinedButtonColors(containerColor = Color.White),
+              colors = ButtonDefaults.outlinedButtonColors(containerColor = com.example.ui.theme.DarkOliveSecondary),
               modifier = Modifier
                 .weight(1f)
                 .testTag("profile_search_users_btn"),
@@ -392,7 +392,7 @@ fun ProfileScreen(
       Card(
         modifier = Modifier.fillMaxWidth(),
         shape = RoundedCornerShape(22.dp),
-        colors = CardDefaults.cardColors(containerColor = Color.White),
+        colors = CardDefaults.cardColors(containerColor = com.example.ui.theme.DarkOliveSecondary),
         border = androidx.compose.foundation.BorderStroke(1.dp, NaturalCardBorder),
       ) {
         Column(modifier = Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
@@ -496,7 +496,7 @@ fun ProfileScreen(
       Card(
         modifier = Modifier.fillMaxWidth(),
         shape = RoundedCornerShape(22.dp),
-        colors = CardDefaults.cardColors(containerColor = Color.White),
+        colors = CardDefaults.cardColors(containerColor = com.example.ui.theme.DarkOliveSecondary),
         border = androidx.compose.foundation.BorderStroke(1.dp, NaturalCardBorder),
       ) {
         Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -602,7 +602,7 @@ fun ProfileScreen(
     AlertDialog(
       onDismissRequest = { showClearHistoryDialog = false },
       shape = RoundedCornerShape(22.dp),
-      containerColor = Color.White,
+      containerColor = com.example.ui.theme.DarkOliveSecondary,
       title = { Text("Clear Chat History?") },
       text = { Text("This will remove local chat messages on this device. This action cannot be undone.") },
       confirmButton = {
@@ -626,7 +626,7 @@ fun ProfileScreen(
     AlertDialog(
       onDismissRequest = { showLogoutConfirmDialog = false },
       shape = RoundedCornerShape(22.dp),
-      containerColor = Color.White,
+      containerColor = com.example.ui.theme.DarkOliveSecondary,
       title = { Text("Log Out", fontWeight = FontWeight.Bold) },
       text = { Text("Are you sure you want to log out?") },
       confirmButton = {
@@ -663,7 +663,7 @@ fun ProfileScreen(
     AlertDialog(
       onDismissRequest = { showPrivacyModal = false },
       shape = RoundedCornerShape(24.dp),
-      containerColor = Color.White,
+      containerColor = com.example.ui.theme.DarkOliveSecondary,
       title = {
         Text("Privacy & Visibility Controls 🛡️", fontWeight = FontWeight.Bold, color = NaturalPrimary)
       },
@@ -738,7 +738,7 @@ fun ProfileScreen(
     AlertDialog(
       onDismissRequest = { showBlockedModal = false },
       shape = RoundedCornerShape(24.dp),
-      containerColor = Color.White,
+      containerColor = com.example.ui.theme.DarkOliveSecondary,
       title = {
         Text("Blocked Accounts 🚫", fontWeight = FontWeight.Bold, color = NaturalPrimary)
       },
@@ -812,7 +812,7 @@ fun ProfileScreen(
     AlertDialog(
       onDismissRequest = { showSwitchAccountDialog = false },
       shape = RoundedCornerShape(24.dp),
-      containerColor = Color.White,
+      containerColor = com.example.ui.theme.DarkOliveSecondary,
       title = {
         Text("Switch User Account 👥", fontWeight = FontWeight.Bold, color = NaturalPrimary)
       },
@@ -923,7 +923,7 @@ fun ProfileScreen(
     AlertDialog(
       onDismissRequest = { showDeleteAccountDialog = false },
       shape = RoundedCornerShape(24.dp),
-      containerColor = Color.White,
+      containerColor = com.example.ui.theme.DarkOliveSecondary,
       title = {
         Text("Permanent Account Deletion ⚠️", fontWeight = FontWeight.Bold, color = Color(0xFFBA1A1A))
       },
@@ -1189,7 +1189,7 @@ fun EditProfileDialog(
   AlertDialog(
     onDismissRequest = { if (!isSaving) onDismiss() },
     shape = RoundedCornerShape(24.dp),
-    containerColor = Color.White,
+    containerColor = com.example.ui.theme.DarkOliveSecondary,
     title = {
       Text(
         text = "Edit Profile 🌿",

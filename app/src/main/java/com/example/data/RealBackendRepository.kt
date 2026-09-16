@@ -26,6 +26,10 @@ import com.example.model.LudoColor
 import com.example.model.LudoGameState
 import com.example.model.LudoPawn
 import com.example.model.LudoPlayMode
+import com.example.model.TicTacToeGameState
+import com.example.model.TicTacToeStatus
+import com.example.model.TicTacToeEngine
+import com.example.model.TicTacToeMove
 import com.example.data.LudoGameEngine
 import com.example.data.api.ExternalSmsAuthRepository
 import com.example.data.api.toUser
@@ -1443,6 +1447,86 @@ object RealBackendRepository {
     return reset
   }
 
+  // --- Real Tic-Tac-Toe Synchronized State Map (PRD Sections 2, 12, 13) ---
+  private val _ticTacToeGameStates = MutableStateFlow<Map<String, TicTacToeGameState>>(emptyMap())
+  val ticTacToeGameStates: StateFlow<Map<String, TicTacToeGameState>> = _ticTacToeGameStates.asStateFlow()
+
+  fun getTicTacToeGameState(roomId: String): TicTacToeGameState? {
+    return _ticTacToeGameStates.value[roomId]
+  }
+
+  fun createOrGetTicTacToeGame(
+    roomId: String,
+    roomCode: String,
+    hostUserId: String,
+    targetUserId: String? = null,
+  ): TicTacToeGameState {
+    val existing = _ticTacToeGameStates.value[roomId]
+    if (existing != null) {
+      return existing
+    }
+    val host = _registeredAccounts.value[hostUserId] ?: User(id = hostUserId, name = "Player 1", avatarUrl = "")
+    val targetUser = targetUserId?.let { _registeredAccounts.value[it] }
+
+    val newState = TicTacToeGameState(
+      roomId = roomId,
+      roomCode = roomCode,
+      player1 = host,
+      player2 = targetUser,
+      player1Symbol = "X",
+      player2Symbol = "O",
+      currentTurnPlayerId = host.id,
+      startingPlayerId = host.id,
+      gameStatus = if (targetUser != null) TicTacToeStatus.IN_PROGRESS else TicTacToeStatus.WAITING_FOR_PLAYER_2,
+    )
+    _ticTacToeGameStates.update { it + (roomId to newState) }
+    return newState
+  }
+
+  fun joinTicTacToeGame(roomId: String, user: User): Pair<TicTacToeGameState?, String> {
+    val current = _ticTacToeGameStates.value[roomId] ?: return Pair(null, "Game room not found.")
+    if (current.player1.id == user.id) {
+      return Pair(current, "You are Player 1 (X)")
+    }
+    if (current.player2 != null && current.player2.id != user.id) {
+      return Pair(null, "Tic-Tac-Toe is full (2 players only).")
+    }
+    val updated = current.copy(
+      player2 = user,
+      gameStatus = TicTacToeStatus.IN_PROGRESS,
+      updatedAt = System.currentTimeMillis(),
+    )
+    _ticTacToeGameStates.update { it + (roomId to updated) }
+    return Pair(updated, "Joined as Player 2 (O)!")
+  }
+
+  fun makeTicTacToeMove(roomId: String, callerUserId: String, cellIndex: Int): Pair<TicTacToeGameState?, String> {
+    val current = _ticTacToeGameStates.value[roomId] ?: return Pair(null, "Game not found.")
+    val (updated, reason) = TicTacToeEngine.makeMove(current, callerUserId, cellIndex)
+    if (updated != null) {
+      _ticTacToeGameStates.update { it + (roomId to updated) }
+    }
+    return Pair(updated, reason)
+  }
+
+  fun restartTicTacToeGame(roomId: String): TicTacToeGameState? {
+    val current = _ticTacToeGameStates.value[roomId] ?: return null
+    val reset = TicTacToeEngine.restartGame(current)
+    _ticTacToeGameStates.update { it + (roomId to reset) }
+    return reset
+  }
+
+  fun leaveTicTacToeGame(roomId: String, userId: String) {
+    val current = _ticTacToeGameStates.value[roomId] ?: return
+    if (current.player1.id == userId || current.player2?.id == userId) {
+      val updated = current.copy(
+        gameStatus = TicTacToeStatus.ABANDONED,
+        updatedAt = System.currentTimeMillis(),
+      )
+      _ticTacToeGameStates.update { it + (roomId to updated) }
+    }
+  }
+
   fun createGameRoom(hostId: String, gameType: GameType, targetUser: User? = null): GameRoom {
     val host = _registeredAccounts.value[hostId] ?: User(id = hostId, name = "Host", avatarUrl = "")
     val roomCode = (100000 + Random.nextInt(900000)).toString() // Unpredictable 6-digit code
@@ -1461,6 +1545,10 @@ object RealBackendRepository {
     )
 
     _gameRooms.update { it + (roomId to room) }
+
+    if (gameType == GameType.TIC_TAC_TOE) {
+      createOrGetTicTacToeGame(roomId, roomCode, hostId, targetUser?.id)
+    }
 
     // If target friend is given, send game invitation message into mutual chat
     if (targetUser != null && isChatAuthorized(hostId, targetUser.id)) {
@@ -1510,6 +1598,11 @@ object RealBackendRepository {
 
     val updated = room.copy(players = room.players + user)
     _gameRooms.update { it + (updated.roomId to updated) }
+
+    if (room.gameType == GameType.TIC_TAC_TOE) {
+      joinTicTacToeGame(room.roomId, user)
+    }
+
     return Pair(updated, "Joined lobby with ${room.hostUser.name}!")
   }
 
@@ -1523,12 +1616,23 @@ object RealBackendRepository {
     }
     val updated = room.copy(isStarted = true)
     _gameRooms.update { it + (roomId to updated) }
+
+    if (room.gameType == GameType.TIC_TAC_TOE) {
+      val player2 = room.players.getOrNull(1)
+      if (player2 != null) {
+        joinTicTacToeGame(roomId, player2)
+      }
+    }
+
     return Pair(updated, "Game started!")
   }
 
   fun leaveGameRoom(roomId: String, userId: String) {
     _gameRooms.update { rooms ->
       val room = rooms[roomId] ?: return@update rooms
+      if (room.gameType == GameType.TIC_TAC_TOE) {
+        leaveTicTacToeGame(roomId, userId)
+      }
       val remaining = room.players.filter { it.id != userId }
       if (remaining.isEmpty() || room.hostUser.id == userId) {
         rooms - roomId
@@ -1556,6 +1660,15 @@ object RealBackendRepository {
     _blockedUsers.value = emptyMap()
     _activeCalls.value = emptyMap()
     _gameRooms.value = emptyMap()
+    _ticTacToeGameStates.value = emptyMap()
     _activeSessions.clear()
+  }
+
+  fun resetForTesting() {
+    resetToDefaultState()
+  }
+
+  fun registerAccountForTesting(user: User) {
+    _registeredAccounts.update { it + (user.id to user) }
   }
 }

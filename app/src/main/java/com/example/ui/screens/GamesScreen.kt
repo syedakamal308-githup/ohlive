@@ -589,11 +589,11 @@ fun PlayableSnakeGame(
         onClick = { if (direction != Direction.DOWN) direction = Direction.UP },
         modifier = Modifier
           .size(48.dp)
-          .background(Color.White, CircleShape)
-          .border(1.dp, NaturalCardBorder, CircleShape)
+          .background(com.example.ui.theme.DarkOliveSecondary, CircleShape)
+          .border(1.dp, com.example.ui.theme.DarkOliveCardBorder, CircleShape)
           .testTag("snake_up_button"),
       ) {
-        Icon(Icons.Filled.KeyboardArrowUp, contentDescription = "Up", tint = NaturalPrimary)
+        Icon(Icons.Filled.KeyboardArrowUp, contentDescription = "Up", tint = com.example.ui.theme.DarkOliveText)
       }
 
       Row(horizontalArrangement = Arrangement.spacedBy(28.dp)) {
@@ -601,22 +601,22 @@ fun PlayableSnakeGame(
           onClick = { if (direction != Direction.RIGHT) direction = Direction.LEFT },
           modifier = Modifier
             .size(48.dp)
-            .background(Color.White, CircleShape)
-            .border(1.dp, NaturalCardBorder, CircleShape)
+            .background(com.example.ui.theme.DarkOliveSecondary, CircleShape)
+            .border(1.dp, com.example.ui.theme.DarkOliveCardBorder, CircleShape)
             .testTag("snake_left_button"),
         ) {
-          Icon(Icons.Filled.KeyboardArrowLeft, contentDescription = "Left", tint = NaturalPrimary)
+          Icon(Icons.Filled.KeyboardArrowLeft, contentDescription = "Left", tint = com.example.ui.theme.DarkOliveText)
         }
 
         IconButton(
           onClick = { if (direction != Direction.LEFT) direction = Direction.RIGHT },
           modifier = Modifier
             .size(48.dp)
-            .background(Color.White, CircleShape)
-            .border(1.dp, NaturalCardBorder, CircleShape)
+            .background(com.example.ui.theme.DarkOliveSecondary, CircleShape)
+            .border(1.dp, com.example.ui.theme.DarkOliveCardBorder, CircleShape)
             .testTag("snake_right_button"),
         ) {
-          Icon(Icons.Filled.KeyboardArrowRight, contentDescription = "Right", tint = NaturalPrimary)
+          Icon(Icons.Filled.KeyboardArrowRight, contentDescription = "Right", tint = com.example.ui.theme.DarkOliveText)
         }
       }
 
@@ -624,11 +624,11 @@ fun PlayableSnakeGame(
         onClick = { if (direction != Direction.UP) direction = Direction.DOWN },
         modifier = Modifier
           .size(48.dp)
-          .background(Color.White, CircleShape)
-          .border(1.dp, NaturalCardBorder, CircleShape)
+          .background(com.example.ui.theme.DarkOliveSecondary, CircleShape)
+          .border(1.dp, com.example.ui.theme.DarkOliveCardBorder, CircleShape)
           .testTag("snake_down_button"),
       ) {
-        Icon(Icons.Filled.KeyboardArrowDown, contentDescription = "Down", tint = NaturalPrimary)
+        Icon(Icons.Filled.KeyboardArrowDown, contentDescription = "Down", tint = com.example.ui.theme.DarkOliveText)
       }
     }
 
@@ -1013,210 +1013,10 @@ fun PlayableTicTacToeGame(
   opponentName: String = "Player 2",
   onSendReaction: (String) -> Unit = {},
 ) {
-  val board = remember { mutableStateListOf("", "", "", "", "", "", "", "", "") }
-  var isXTurn by remember { mutableStateOf(true) }
-  var winner by remember { mutableStateOf<String?>(null) }
-  var isDraw by remember { mutableStateOf(false) }
-  var xScore by remember { mutableIntStateOf(0) }
-  var oScore by remember { mutableIntStateOf(0) }
-  var lastReaction by remember { mutableStateOf<String?>(null) }
-
-  fun checkWinner(): String? {
-    val winningPatterns = listOf(
-      listOf(0, 1, 2), listOf(3, 4, 5), listOf(6, 7, 8),
-      listOf(0, 3, 6), listOf(1, 4, 7), listOf(2, 5, 8),
-      listOf(0, 4, 8), listOf(2, 4, 6),
-    )
-    for (p in winningPatterns) {
-      val a = board[p[0]]
-      val b = board[p[1]]
-      val c = board[p[2]]
-      if (a.isNotEmpty() && a == b && b == c) {
-        return a
-      }
-    }
-    return null
-  }
-
-  fun resetBoard() {
-    for (i in 0..8) board[i] = ""
-    isXTurn = true
-    winner = null
-    isDraw = false
-  }
-
-  Column(
-    modifier = Modifier
-      .fillMaxSize()
-      .padding(16.dp),
-    verticalArrangement = Arrangement.spacedBy(16.dp),
-  ) {
-    // Top Bar
-    Row(
-      modifier = Modifier.fillMaxWidth(),
-      horizontalArrangement = Arrangement.SpaceBetween,
-      verticalAlignment = Alignment.CenterVertically,
-    ) {
-      IconButton(onClick = onBack) {
-        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back", tint = NaturalPrimary)
-      }
-      Text(
-        text = "Tic-Tac-Toe 1v1 ❌⭕",
-        style = MaterialTheme.typography.titleLarge.copy(
-          fontWeight = FontWeight.Bold,
-          color = NaturalPrimary,
-        ),
-      )
-      IconButton(onClick = { resetBoard() }) {
-        Icon(Icons.Filled.Refresh, contentDescription = "Restart", tint = NaturalPrimary)
-      }
-    }
-
-    // Scoreboard
-    Card(
-      shape = RoundedCornerShape(18.dp),
-      colors = CardDefaults.cardColors(containerColor = Color.White),
-      border = androidx.compose.foundation.BorderStroke(1.dp, NaturalCardBorder),
-      modifier = Modifier.fillMaxWidth(),
-    ) {
-      Row(
-        modifier = Modifier
-          .fillMaxWidth()
-          .padding(16.dp),
-        horizontalArrangement = Arrangement.SpaceAround,
-        verticalAlignment = Alignment.CenterVertically,
-      ) {
-        Column(horizontalAlignment = Alignment.CenterHorizontally) {
-          Text("Player 1 (X)", fontWeight = FontWeight.Bold, color = NaturalPrimary)
-          Text("$xScore", fontSize = 24.sp, fontWeight = FontWeight.Black, color = Color(0xFFE63946))
-        }
-        Text("VS", fontWeight = FontWeight.Bold, color = NaturalOnSurfaceVariant)
-        Column(horizontalAlignment = Alignment.CenterHorizontally) {
-          Text("$opponentName (O)", fontWeight = FontWeight.Bold, color = NaturalPrimary)
-          Text("$oScore", fontSize = 24.sp, fontWeight = FontWeight.Black, color = Color(0xFF2A9D8F))
-        }
-      }
-    }
-
-    // Current turn indicator
-    Surface(
-      shape = RoundedCornerShape(percent = 50),
-      color = if (winner != null || isDraw) NaturalSecondaryContainer else NaturalPrimaryContainer,
-      modifier = Modifier.align(Alignment.CenterHorizontally),
-    ) {
-      val statusText = when {
-        winner != null -> "🎉 Winner: ${if (winner == "X") "Player 1 (X)" else "$opponentName (O)"}!"
-        isDraw -> "🤝 It's a Draw!"
-        isXTurn -> "Turn: Player 1 (X)"
-        else -> "Turn: $opponentName (O)"
-      }
-      Text(
-        text = statusText,
-        fontWeight = FontWeight.Bold,
-        color = NaturalPrimary,
-        modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
-      )
-    }
-
-    // 3x3 Grid
-    Card(
-      shape = RoundedCornerShape(24.dp),
-      colors = CardDefaults.cardColors(containerColor = Color.White),
-      border = androidx.compose.foundation.BorderStroke(1.dp, NaturalCardBorder),
-      modifier = Modifier
-        .fillMaxWidth()
-        .aspectRatio(1f)
-        .padding(8.dp),
-    ) {
-      Column(
-        modifier = Modifier
-          .fillMaxSize()
-          .padding(12.dp),
-        verticalArrangement = Arrangement.spacedBy(8.dp),
-      ) {
-        for (row in 0..2) {
-          Row(
-            modifier = Modifier
-              .weight(1f)
-              .fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-          ) {
-            for (col in 0..2) {
-              val index = row * 3 + col
-              val cell = board[index]
-              Surface(
-                shape = RoundedCornerShape(16.dp),
-                color = if (cell.isEmpty()) NaturalSecondaryContainer.copy(alpha = 0.5f) else Color.White,
-                border = androidx.compose.foundation.BorderStroke(
-                  1.dp,
-                  if (cell.isNotEmpty()) NaturalPrimary.copy(alpha = 0.4f) else NaturalCardBorder,
-                ),
-                modifier = Modifier
-                  .weight(1f)
-                  .fillMaxSize()
-                  .clickable(enabled = cell.isEmpty() && winner == null && !isDraw) {
-                    board[index] = if (isXTurn) "X" else "O"
-                    val w = checkWinner()
-                    if (w != null) {
-                      winner = w
-                      if (w == "X") xScore++ else oScore++
-                    } else if (board.all { it.isNotEmpty() }) {
-                      isDraw = true
-                    } else {
-                      isXTurn = !isXTurn
-                    }
-                  }
-                  .testTag("tictactoe_cell_$index"),
-              ) {
-                Box(contentAlignment = Alignment.Center, modifier = Modifier.fillMaxSize()) {
-                  if (cell == "X") {
-                    Text("❌", fontSize = 36.sp)
-                  } else if (cell == "O") {
-                    Text("⭕", fontSize = 36.sp)
-                  }
-                }
-              }
-            }
-          }
-        }
-      }
-    }
-
-    if (winner != null || isDraw) {
-      Button(
-        onClick = { resetBoard() },
-        shape = RoundedCornerShape(14.dp),
-        colors = ButtonDefaults.buttonColors(containerColor = NaturalPrimary),
-        modifier = Modifier
-          .fillMaxWidth()
-          .padding(horizontal = 16.dp),
-      ) {
-        Text("Play Rematch", fontWeight = FontWeight.Bold)
-      }
-    }
-
-    Spacer(modifier = Modifier.weight(1f))
-
-    // Reactions bar
-    Row(
-      modifier = Modifier.fillMaxWidth(),
-      horizontalArrangement = Arrangement.Center,
-      verticalAlignment = Alignment.CenterVertically,
-    ) {
-      listOf("😂", "❤️", "😭", "😡", "🔥", "👏").forEach { emoji ->
-        Surface(
-          shape = CircleShape,
-          color = Color.White,
-          modifier = Modifier
-            .padding(horizontal = 4.dp)
-            .clickable {
-              lastReaction = emoji
-              onSendReaction(emoji)
-            },
-        ) {
-          Text(emoji, fontSize = 22.sp, modifier = Modifier.padding(6.dp))
-        }
-      }
-    }
-  }
+  RealTicTacToeScreen(
+    currentUserId = "user_host_1",
+    activeGameRoom = null,
+    onBack = onBack,
+    onSendReaction = onSendReaction,
+  )
 }

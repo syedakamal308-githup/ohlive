@@ -192,7 +192,7 @@ fun FriendsScreen(
           Text("Cancel")
         }
       },
-      containerColor = Color.White,
+      containerColor = com.example.ui.theme.DarkOliveSecondary,
       shape = RoundedCornerShape(20.dp),
     )
   }
@@ -229,7 +229,7 @@ fun FriendsScreen(
           Text("Cancel")
         }
       },
-      containerColor = Color.White,
+      containerColor = com.example.ui.theme.DarkOliveSecondary,
       shape = RoundedCornerShape(20.dp),
     )
   }
@@ -286,7 +286,7 @@ fun FriendsScreen(
           Text("Not Now")
         }
       },
-      containerColor = Color.White,
+      containerColor = com.example.ui.theme.DarkOliveSecondary,
       shape = RoundedCornerShape(20.dp),
     )
   }
@@ -356,38 +356,32 @@ fun FriendsScreen(
             )
           }
 
-          Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+          Row(horizontalArrangement = Arrangement.spacedBy(2.dp)) {
             IconButton(
               onClick = onRefreshContactsClick,
               modifier = Modifier
-                .size(40.dp)
-                .background(Color.White, CircleShape)
-                .border(1.dp, NaturalCardBorder, CircleShape)
+                .size(44.dp)
                 .testTag("friends_refresh_button"),
             ) {
-              Icon(Icons.Filled.Refresh, contentDescription = "Refresh Contacts", tint = NaturalPrimary)
+              Icon(Icons.Filled.Refresh, contentDescription = "Refresh Contacts", tint = com.example.ui.theme.DarkOliveText)
             }
 
             IconButton(
               onClick = onInviteFriendsClick,
               modifier = Modifier
-                .size(40.dp)
-                .background(Color.White, CircleShape)
-                .border(1.dp, NaturalCardBorder, CircleShape)
+                .size(44.dp)
                 .testTag("friends_invite_button"),
             ) {
-              Icon(Icons.Filled.Share, contentDescription = "Invite Friends", tint = NaturalPrimary)
+              Icon(Icons.Filled.Share, contentDescription = "Invite Friends", tint = com.example.ui.theme.DarkOliveText)
             }
 
             IconButton(
               onClick = onOpenMyQr,
               modifier = Modifier
-                .size(40.dp)
-                .background(Color.White, CircleShape)
-                .border(1.dp, NaturalCardBorder, CircleShape)
+                .size(44.dp)
                 .testTag("friends_my_qr_button"),
             ) {
-              Icon(Icons.Filled.QrCode, contentDescription = "My QR Code", tint = NaturalPrimary)
+              Icon(Icons.Filled.QrCode, contentDescription = "My QR Code", tint = com.example.ui.theme.DarkOliveText)
             }
           }
         }
@@ -503,7 +497,7 @@ fun FriendsScreen(
         item {
           Card(
             shape = RoundedCornerShape(16.dp),
-            colors = CardDefaults.cardColors(containerColor = Color.White),
+            colors = CardDefaults.cardColors(containerColor = com.example.ui.theme.DarkOliveSecondary),
             border = androidx.compose.foundation.BorderStroke(1.dp, NaturalCardBorder),
             modifier = Modifier.fillMaxWidth(),
           ) {
@@ -607,8 +601,8 @@ fun FriendsScreen(
           colors = OutlinedTextFieldDefaults.colors(
             focusedBorderColor = NaturalPrimary,
             unfocusedBorderColor = NaturalCardBorder,
-            focusedContainerColor = Color.White,
-            unfocusedContainerColor = Color.White,
+            focusedContainerColor = com.example.ui.theme.DarkOliveSecondary,
+            unfocusedContainerColor = com.example.ui.theme.DarkOliveSecondary,
           ),
           modifier = Modifier
             .fillMaxWidth()
@@ -628,7 +622,7 @@ fun FriendsScreen(
             val isSelected = selectedTab == index
             Surface(
               shape = RoundedCornerShape(percent = 50),
-              color = if (isSelected) NaturalPrimary else Color.White,
+              color = if (isSelected) com.example.ui.theme.DarkOliveAccent else com.example.ui.theme.DarkOliveSecondary,
               border = androidx.compose.foundation.BorderStroke(1.dp, NaturalCardBorder),
               modifier = Modifier
                 .padding(end = 6.dp)
@@ -693,7 +687,7 @@ fun FriendsScreen(
           item {
             Card(
               shape = RoundedCornerShape(20.dp),
-              colors = CardDefaults.cardColors(containerColor = Color.White),
+              colors = CardDefaults.cardColors(containerColor = com.example.ui.theme.DarkOliveSecondary),
               border = androidx.compose.foundation.BorderStroke(1.dp, NaturalCardBorder),
               modifier = Modifier
                 .fillMaxWidth()
@@ -796,7 +790,7 @@ fun FriendsScreen(
           item {
             Card(
               shape = RoundedCornerShape(16.dp),
-              colors = CardDefaults.cardColors(containerColor = Color.White),
+              colors = CardDefaults.cardColors(containerColor = com.example.ui.theme.DarkOliveSecondary),
               border = androidx.compose.foundation.BorderStroke(1.dp, NaturalCardBorder),
               modifier = Modifier.fillMaxWidth(),
             ) {
@@ -855,7 +849,7 @@ fun FriendsScreen(
           item {
             Card(
               shape = RoundedCornerShape(16.dp),
-              colors = CardDefaults.cardColors(containerColor = Color.White),
+              colors = CardDefaults.cardColors(containerColor = com.example.ui.theme.DarkOliveSecondary),
               border = androidx.compose.foundation.BorderStroke(1.dp, NaturalCardBorder),
               modifier = Modifier.fillMaxWidth(),
             ) {
@@ -927,7 +921,7 @@ fun FriendsScreen(
           item {
             Card(
               shape = RoundedCornerShape(16.dp),
-              colors = CardDefaults.cardColors(containerColor = Color.White),
+              colors = CardDefaults.cardColors(containerColor = com.example.ui.theme.DarkOliveSecondary),
               border = androidx.compose.foundation.BorderStroke(1.dp, NaturalCardBorder),
               modifier = Modifier.fillMaxWidth(),
             ) {
@@ -1053,7 +1047,7 @@ fun FriendsScreen(
           item {
             Card(
               shape = RoundedCornerShape(16.dp),
-              colors = CardDefaults.cardColors(containerColor = Color.White),
+              colors = CardDefaults.cardColors(containerColor = com.example.ui.theme.DarkOliveSecondary),
               border = androidx.compose.foundation.BorderStroke(1.dp, NaturalCardBorder),
               modifier = Modifier.fillMaxWidth(),
             ) {
@@ -1249,7 +1243,7 @@ fun OliveContactCard(
 
   Card(
     shape = RoundedCornerShape(18.dp),
-    colors = CardDefaults.cardColors(containerColor = Color.White),
+    colors = CardDefaults.cardColors(containerColor = com.example.ui.theme.DarkOliveSecondary),
     border = androidx.compose.foundation.BorderStroke(1.dp, NaturalCardBorder),
     modifier = Modifier
       .fillMaxWidth()
@@ -1504,15 +1498,16 @@ fun OliveContactCard(
         ContactRelationshipStatus.NONE -> {
           Button(
             onClick = onSendFriendRequest,
-            shape = RoundedCornerShape(10.dp),
-            colors = ButtonDefaults.buttonColors(containerColor = NaturalPrimary),
+            shape = RoundedCornerShape(16.dp),
+            colors = ButtonDefaults.buttonColors(containerColor = com.example.ui.theme.DarkOliveAccent),
+            contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp),
             modifier = Modifier
-              .fillMaxWidth()
+              .height(38.dp)
               .testTag("olive_contact_add_friend_${user.id}"),
           ) {
             Icon(Icons.Filled.PersonAdd, contentDescription = null, modifier = Modifier.size(16.dp))
             Spacer(modifier = Modifier.width(6.dp))
-            Text("Add Friend", fontWeight = FontWeight.Bold, fontSize = 12.sp)
+            Text("＋ Add Friend", fontWeight = FontWeight.Bold, fontSize = 12.sp)
           }
         }
 
@@ -1548,7 +1543,7 @@ fun InviteContactCard(
 ) {
   Card(
     shape = RoundedCornerShape(16.dp),
-    colors = CardDefaults.cardColors(containerColor = Color.White),
+    colors = CardDefaults.cardColors(containerColor = com.example.ui.theme.DarkOliveSecondary),
     border = androidx.compose.foundation.BorderStroke(1.dp, NaturalCardBorder),
     modifier = Modifier
       .fillMaxWidth()
@@ -1634,7 +1629,7 @@ fun UserSearchResultCard(
 ) {
   Card(
     shape = RoundedCornerShape(18.dp),
-    colors = CardDefaults.cardColors(containerColor = Color.White),
+    colors = CardDefaults.cardColors(containerColor = com.example.ui.theme.DarkOliveSecondary),
     border = androidx.compose.foundation.BorderStroke(1.dp, NaturalCardBorder),
     modifier = Modifier
       .fillMaxWidth()
@@ -1777,7 +1772,7 @@ fun FriendItemCard(
 
   Card(
     shape = RoundedCornerShape(20.dp),
-    colors = CardDefaults.cardColors(containerColor = Color.White),
+    colors = CardDefaults.cardColors(containerColor = com.example.ui.theme.DarkOliveSecondary),
     border = androidx.compose.foundation.BorderStroke(1.dp, NaturalCardBorder),
     modifier = Modifier
       .fillMaxWidth()
@@ -2042,7 +2037,7 @@ fun AddFriendDialog(
   AlertDialog(
     onDismissRequest = onDismiss,
     shape = RoundedCornerShape(24.dp),
-    containerColor = Color.White,
+    containerColor = com.example.ui.theme.DarkOliveSecondary,
     title = {
       Row(
         verticalAlignment = Alignment.CenterVertically,
@@ -2313,7 +2308,7 @@ fun FriendRequestCard(
 ) {
   Card(
     shape = RoundedCornerShape(18.dp),
-    colors = CardDefaults.cardColors(containerColor = Color.White),
+    colors = CardDefaults.cardColors(containerColor = com.example.ui.theme.DarkOliveSecondary),
     border = androidx.compose.foundation.BorderStroke(1.dp, NaturalCardBorder),
     modifier = Modifier
       .fillMaxWidth()
@@ -2432,7 +2427,7 @@ fun SentFriendRequestCard(
 ) {
   Card(
     shape = RoundedCornerShape(18.dp),
-    colors = CardDefaults.cardColors(containerColor = Color.White),
+    colors = CardDefaults.cardColors(containerColor = com.example.ui.theme.DarkOliveSecondary),
     border = androidx.compose.foundation.BorderStroke(1.dp, NaturalCardBorder),
     modifier = Modifier
       .fillMaxWidth()

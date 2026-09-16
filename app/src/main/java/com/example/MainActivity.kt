@@ -56,6 +56,7 @@ import com.example.ui.screens.PlayableChessGame
 import com.example.ui.screens.PlayableLudoGame
 import com.example.ui.screens.PlayableSnakeGame
 import com.example.ui.screens.RealLudoScreen
+import com.example.ui.screens.RealTicTacToeScreen
 import com.example.ui.screens.ProfileScreen
 import com.example.ui.screens.RoomsScreen
 import com.example.ui.screens.VideoCallScreen
@@ -158,6 +159,14 @@ fun OliveApp(
           onSendReaction = { emoji -> viewModel.sendGameReaction(emoji) },
         )
       }
+      GameType.TIC_TAC_TOE -> {
+        RealTicTacToeScreen(
+          currentUserId = uiState.currentUser.id,
+          activeGameRoom = uiState.activeGameRoom,
+          onBack = { viewModel.exitGame() },
+          onSendReaction = { emoji -> viewModel.sendGameReaction(emoji) },
+        )
+      }
       else -> {
         PlayableSnakeGame(
           onBack = { viewModel.exitGame() },
@@ -201,6 +210,8 @@ fun OliveApp(
       topBar = {
         OliveTopAppBar(
           hasUnreadNotifications = uiState.notifications.any { it.isUnread },
+          onSettingsClick = { viewModel.selectTab(OliveTab.PROFILE) },
+          onSearchClick = { viewModel.selectTab(OliveTab.FRIENDS) },
           onEcoClick = { viewModel.setEcoDialogOpen(true) },
           onNotificationsClick = { viewModel.setNotificationsSheetOpen(true) },
         )
