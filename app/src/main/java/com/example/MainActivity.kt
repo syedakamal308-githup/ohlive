@@ -62,6 +62,11 @@ import com.example.ui.screens.RoomsScreen
 import com.example.ui.screens.VideoCallScreen
 import com.example.ui.screens.VoiceCallScreen
 import androidx.compose.ui.graphics.Color
+import androidx.compose.foundation.layout.Box
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.pointerInput
+import com.example.companion.OliveCompanionManager
+import com.example.companion.OliveCompanionOverlay
 import com.example.ui.components.OliveBubbleBackground
 import com.example.ui.theme.MyApplicationTheme
 import com.example.ui.theme.NaturalBackground
@@ -84,12 +89,34 @@ class MainActivity : ComponentActivity() {
     viewModel.initializeSession(SessionManager(this))
     setContent {
       val uiState by viewModel.uiState.collectAsStateWithLifecycle()
+      val companionManager = remember { com.example.companion.OliveCompanionManager.getInstance() }
+
       MyApplicationTheme(darkTheme = uiState.isDarkTheme) {
-        OliveBubbleBackground(modifier = Modifier.fillMaxSize()) {
-          OliveApp(
-            uiState = uiState,
-            viewModel = viewModel,
-          )
+        Box(
+          modifier = Modifier
+            .fillMaxSize()
+            .pointerInput(Unit) {
+              awaitPointerEventScope {
+                while (true) {
+                  val event = awaitPointerEvent(PointerEventPass.Initial)
+                  if (event.changes.any { it.pressed || it.previousPressed != it.pressed }) {
+                    companionManager.recordUserActivity()
+                  }
+                }
+              }
+            },
+        ) {
+          OliveBubbleBackground(modifier = Modifier.fillMaxSize()) {
+            OliveApp(
+              uiState = uiState,
+              viewModel = viewModel,
+            )
+          }
+
+          // 🫒 OLIVE 3D COMPANION (PRD Section 1, 2, 16, 17: Persistent interactive mascot overlay)
+          if (uiState.isLoggedIn) {
+            OliveCompanionOverlay(manager = companionManager)
+          }
         }
       }
     }

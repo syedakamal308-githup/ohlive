@@ -480,6 +480,102 @@ fun ProfileScreen(
       }
     }
 
+    // 🫒 OLIVE 3D COMPANION (PRD Section 19)
+    item {
+      Text(
+        text = "OLIVE 3D COMPANION",
+        style = MaterialTheme.typography.labelSmall.copy(
+          fontWeight = FontWeight.Bold,
+          letterSpacing = 1.2.sp,
+          color = NaturalPrimary,
+        ),
+      )
+    }
+
+    item {
+      val companionManager = remember { com.example.companion.OliveCompanionManager.getInstance() }
+      var currentSettings by remember { androidx.compose.runtime.mutableStateOf(companionManager.settings) }
+
+      Card(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(22.dp),
+        colors = CardDefaults.cardColors(containerColor = com.example.ui.theme.DarkOliveSecondary),
+        border = androidx.compose.foundation.BorderStroke(1.dp, NaturalCardBorder),
+      ) {
+        Column(
+          modifier = Modifier.padding(16.dp),
+          verticalArrangement = Arrangement.spacedBy(14.dp),
+        ) {
+          // Show Olive Companion Switch
+          PreferenceToggleRow(
+            icon = Icons.Filled.Person,
+            title = "Show Olive Companion",
+            subtitle = "Living 3D mascot in bottom-left corner",
+            checked = currentSettings.isEnabled,
+            onCheckedChange = {
+              currentSettings = currentSettings.copy(isEnabled = it)
+              companionManager.updateSettings(currentSettings)
+            },
+            testTag = "pref_show_companion",
+          )
+
+          // Companion Animations Switch
+          PreferenceToggleRow(
+            icon = Icons.Filled.Casino,
+            title = "Companion Animations",
+            subtitle = "Idle breathing, blinking, and sad walking",
+            checked = currentSettings.areAnimationsEnabled,
+            onCheckedChange = {
+              currentSettings = currentSettings.copy(areAnimationsEnabled = it)
+              companionManager.updateSettings(currentSettings)
+            },
+            testTag = "pref_companion_animations",
+          )
+
+          // Inactivity Threshold Selector (PRD Recommendation)
+          Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Text(
+              text = "Inactivity Timer: ${currentSettings.inactivityThresholdSeconds}s (Olive becomes sad)",
+              fontSize = 13.sp,
+              fontWeight = FontWeight.SemiBold,
+              color = Color(0xFFDFE6C8),
+            )
+            Row(
+              modifier = Modifier.fillMaxWidth(),
+              horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+              listOf(3, 5, 10, 20).forEach { seconds ->
+                val isSelected = currentSettings.inactivityThresholdSeconds == seconds
+                Surface(
+                  shape = RoundedCornerShape(12.dp),
+                  color = if (isSelected) NaturalPrimary else Color(0x332A381D),
+                  border = androidx.compose.foundation.BorderStroke(
+                    1.dp,
+                    if (isSelected) NaturalPrimary else Color(0x666B8349),
+                  ),
+                  modifier = Modifier
+                    .weight(1f)
+                    .clickable {
+                      currentSettings = currentSettings.copy(inactivityThresholdSeconds = seconds)
+                      companionManager.updateSettings(currentSettings)
+                    },
+                ) {
+                  Text(
+                    text = "${seconds}s${if (seconds == 3) "★" else ""}",
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 12.sp,
+                    color = if (isSelected) NaturalOnPrimary else Color(0xFFBAC7A7),
+                    modifier = Modifier.padding(vertical = 8.dp, horizontal = 4.dp),
+                    textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+                  )
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+
     // Account Actions
     item {
       Text(
