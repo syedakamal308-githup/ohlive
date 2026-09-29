@@ -127,10 +127,92 @@ data class LogoutRequest(
 )
 
 @JsonClass(generateAdapter = true)
+data class RegisteredUsersResponse(
+  @Json(name = "success") val success: Boolean,
+  @Json(name = "users") val users: List<UserProfileDto> = emptyList(),
+  @Json(name = "error") val error: String? = null,
+)
+
+@JsonClass(generateAdapter = true)
+data class UserByPhoneResponse(
+  @Json(name = "success") val success: Boolean,
+  @Json(name = "user") val user: UserProfileDto? = null,
+  @Json(name = "notFound") val notFound: Boolean? = false,
+  @Json(name = "message") val message: String? = null,
+  @Json(name = "error") val error: String? = null,
+)
+
+@JsonClass(generateAdapter = true)
+data class MatchContactsRequest(
+  @Json(name = "phoneNumbers") val phoneNumbers: List<String>,
+)
+
+@JsonClass(generateAdapter = true)
+data class MatchContactsResponse(
+  @Json(name = "success") val success: Boolean,
+  @Json(name = "matchedUsers") val matchedUsers: List<UserProfileDto> = emptyList(),
+  @Json(name = "unregisteredNumbers") val unregisteredNumbers: List<String> = emptyList(),
+  @Json(name = "error") val error: String? = null,
+)
+
+@JsonClass(generateAdapter = true)
+data class FriendActionRequest(
+  @Json(name = "targetUserId") val targetUserId: String? = null,
+  @Json(name = "requesterId") val requesterId: String? = null,
+)
+
+@JsonClass(generateAdapter = true)
+data class FriendActionResponse(
+  @Json(name = "success") val success: Boolean,
+  @Json(name = "status") val status: String? = null,
+  @Json(name = "message") val message: String? = null,
+  @Json(name = "error") val error: String? = null,
+)
+
+@JsonClass(generateAdapter = true)
+data class FriendsListResponse(
+  @Json(name = "success") val success: Boolean,
+  @Json(name = "friends") val friends: List<UserProfileDto> = emptyList(),
+  @Json(name = "error") val error: String? = null,
+)
+
+@JsonClass(generateAdapter = true)
+data class FriendRequestsResponse(
+  @Json(name = "success") val success: Boolean,
+  @Json(name = "incoming") val incoming: List<UserProfileDto> = emptyList(),
+  @Json(name = "sent") val sent: List<UserProfileDto> = emptyList(),
+  @Json(name = "error") val error: String? = null,
+)
+
+@JsonClass(generateAdapter = true)
 data class HealthResponse(
   @Json(name = "success") val success: Boolean = true,
   @Json(name = "service") val service: String = "OLIVE SMS Authentication",
   @Json(name = "status") val status: String = "running",
   @Json(name = "smsProvider") val smsProvider: String? = null,
   @Json(name = "providerConfigured") val providerConfigured: Boolean? = null,
+)
+
+@JsonClass(generateAdapter = true)
+data class RegisterUserRequest(
+  @Json(name = "userId") val userId: String? = null,
+  @Json(name = "name") val name: String,
+  @Json(name = "displayName") val displayName: String,
+  @Json(name = "phoneNumber") val phoneNumber: String,
+  @Json(name = "phoneNumberNormalized") val phoneNumberNormalized: String? = null,
+  @Json(name = "profilePicture") val profilePicture: String? = null,
+  @Json(name = "avatarUrl") val avatarUrl: String? = null,
+  @Json(name = "username") val username: String? = null,
+  @Json(name = "bio") val bio: String? = null,
+  @Json(name = "country") val country: String? = null,
+)
+
+@JsonClass(generateAdapter = true)
+data class RegisterUserResponse(
+  @Json(name = "success") val success: Boolean,
+  @Json(name = "sessionToken") val sessionToken: String? = null,
+  @Json(name = "userId") val userId: String? = null,
+  @Json(name = "user") val user: UserProfileDto? = null,
+  @Json(name = "message") val message: String? = null,
+  @Json(name = "error") val error: String? = null,
 )

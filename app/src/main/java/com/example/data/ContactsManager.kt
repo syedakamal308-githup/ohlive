@@ -73,6 +73,11 @@ object ContactsManager {
       return "+$clean"
     }
 
+    // 5. Pakistani 10-digit number dialed without 0 or 92 (e.g. 3001234567 -> +923001234567)
+    if (clean.startsWith("3") && clean.length == 10 && clean.all { it.isDigit() }) {
+      return "+92$clean"
+    }
+
     // 5. Attempt libphonenumber with user or detected defaultRegion (fallback PK)
     return try {
       val region = defaultRegion.ifBlank { "PK" }.uppercase(Locale.ROOT)
@@ -213,16 +218,37 @@ object ContactsManager {
         return@withContext Result.success(OliveContactDiscoveryResult(emptyList(), emptyList()))
       }
 
-      // 4. Securely query Firestore ONLY for the numbers in the user's address book
+      // 4. Securely query backend and local registry for the numbers in the user's address book
       val contactPhoneNumbers = filteredDeviceContacts.map { it.normalizedPhoneNumber }
-      val findUsersResult = FirebaseBackendService.findUsersByPhoneNumbers(contactPhoneNumbers)
       
-      // Merge remote Firestore matched users with local backend accounts (matching only contacts)
-      val remoteMatched = if (findUsersResult.isSuccess) findUsersResult.getOrDefault(emptyList()) else emptyList()
-      val localMatched = RealBackendRepository.registeredAccounts.value.values.filter { user ->
-        user.phone.isNotBlank() && contactPhoneNumbers.contains(user.phone)
+      // Query backend if available
+      var backendMatched: List<User> = emptyList()
+      try {
+        val backendResult = com.example.data.api.ExternalSmsAuthRepository.matchContacts(null, contactPhoneNumbers)
+        if (backendResult.isSuccess) {
+          backendMatched = backendResult.getOrDefault(Pair(emptyList(), emptyList())).first
+        }
+      } catch (e: Exception) {
+        Log.w(TAG, "Backend contact match failed: ${e.message}")
       }
-      val matchedOliveUsers = (remoteMatched + localMatched).distinctBy { it.id }
+
+      val findUsersResult = FirebaseBackendService.findUsersByPhoneNumbers(contactPhoneNumbers)
+      val remoteMatched = if (findUsersResult.isSuccess) findUsersResult.getOrDefault(emptyList()) else emptyList()
+      
+      // Match against local RealBackendRepository registered accounts with robust normalization!
+      val localMatched = RealBackendRepository.registeredAccounts.value.values.filter { user ->
+        if (user.phone.isBlank() || user.id == currentUserId) return@filter false
+        val userNorm = RealBackendRepository.normalizePhone(user.phone)
+        val userDigits = user.phone.filter { it.isDigit() }
+        contactPhoneNumbers.any { cp ->
+          cp == userNorm ||
+            cp == user.phone ||
+            (userDigits.length >= 7 && cp.endsWith(userDigits)) ||
+            (userDigits.length >= 7 && userDigits.endsWith(cp.filter { it.isDigit() }))
+        }
+      }
+
+      val matchedOliveUsers = (backendMatched + remoteMatched + localMatched).distinctBy { it.id }
         .filter { it.id != currentUserId } // Ensure self is excluded
 
       // 5. Fetch friendship/request status for the current user
@@ -245,12 +271,22 @@ object ContactsManager {
       val matchedPhoneSet = mutableSetOf<String>()
 
       for (oliveUser in matchedOliveUsers) {
-        val contact = phoneToDeviceContact[oliveUser.phone] ?: DeviceContact(
+        val contact = filteredDeviceContacts.firstOrNull { devContact ->
+          val devPhone = devContact.normalizedPhoneNumber
+          val devDigits = devPhone.filter { it.isDigit() }
+          val userNorm = RealBackendRepository.normalizePhone(oliveUser.phone)
+          val userDigits = oliveUser.phone.filter { it.isDigit() }
+          devPhone == userNorm ||
+            devPhone == oliveUser.phone ||
+            (devDigits.length >= 7 && userDigits.endsWith(devDigits)) ||
+            (devDigits.length >= 7 && devDigits.endsWith(userDigits))
+        } ?: DeviceContact(
           id = oliveUser.id,
           displayName = oliveUser.name,
           rawPhoneNumber = oliveUser.phone,
           normalizedPhoneNumber = oliveUser.phone,
         )
+        matchedPhoneSet.add(contact.normalizedPhoneNumber)
         matchedPhoneSet.add(oliveUser.phone)
 
         val status = when {
@@ -300,6 +336,27 @@ object ContactsManager {
   }
 
   /**
+   * Opens the Android native share sheet for general OLIVE invitation.
+   */
+  fun openGeneralInviteShare(context: Context) {
+    val inviteMessage = "Join me on OLIVE! Download the app and register with your phone number so we can connect."
+    val shareIntent = Intent(Intent.ACTION_SEND).apply {
+      type = "text/plain"
+      putExtra(Intent.EXTRA_SUBJECT, "Join me on OLIVE")
+      putExtra(Intent.EXTRA_TEXT, inviteMessage)
+      addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+    }
+    try {
+      val chooser = Intent.createChooser(shareIntent, "Invite Friends to OLIVE").apply {
+        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+      }
+      context.startActivity(chooser)
+    } catch (e: Exception) {
+      Log.e(TAG, "Failed to open general invite share", e)
+    }
+  }
+
+  /**
    * Opens Android native SMS/share mechanism to invite an unregistered contact.
    * Generates application deep link and tracks invitation state.
    */
@@ -309,18 +366,13 @@ object ContactsManager {
     inviterUserId: String = "",
   ): Pair<Boolean, com.example.model.InvitationRecord?> {
     val invitationId = UUID.randomUUID().toString().take(8)
-    val inviteLink = if (inviterUserId.isNotBlank()) {
-      "https://ais-dev-u5kt3b234ljcu7q23osp53-230157807518.asia-southeast1.run.app/invite?ref=$inviterUserId&id=$invitationId"
-    } else {
-      "https://ais-dev-u5kt3b234ljcu7q23osp53-230157807518.asia-southeast1.run.app/invite"
-    }
-    val inviteMessage = "Join me on this app! Connect with me and play games together.\n$inviteLink"
+    val inviteMessage = "Join me on OLIVE! Download the app and register with your phone number so we can connect."
 
     val record = com.example.model.InvitationRecord(
       id = invitationId,
       inviterUserId = inviterUserId,
       recipientContactName = contact.displayName,
-      inviteLink = inviteLink,
+      inviteLink = "https://olive.app/join",
       createdAt = System.currentTimeMillis(),
       status = "Sent",
     )

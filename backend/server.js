@@ -17,6 +17,7 @@ const PORT = parseInt(process.env.SMS_BACKEND_PORT || '5001', 10);
 // Paths for persistence and uploads
 const DATA_DIR = path.join(__dirname, 'data');
 const USERS_FILE = path.join(DATA_DIR, 'users.json');
+const FRIENDS_FILE = path.join(DATA_DIR, 'friends.json');
 const UPLOADS_DIR = path.join(__dirname, 'uploads');
 const AVATARS_DIR = path.join(UPLOADS_DIR, 'avatars');
 
@@ -40,6 +41,113 @@ const activeSessions = new Map();   // sessionToken -> { phoneNumber, userId, cr
 const usersMap = new Map();         // userId -> UserRecord
 const usernameIndex = new Map();    // lowercaseUsername -> userId
 const phoneIndex = new Map();       // normalizedPhone -> userId
+const friendsMap = new Map();       // userId -> Set<friendUserId>
+const friendRequestsMap = new Map();// recipientId -> Set<senderUserId>
+
+/**
+ * Normalizes phone numbers for consistent matching
+ */
+function normalizePhoneNumber(raw) {
+  if (!raw || typeof raw !== 'string') return '';
+  const trimmed = raw.replace(/[\s\-\(\)\.]/g, '').trim();
+  const digits = trimmed.replace(/\D/g, '');
+  if (trimmed.startsWith('+')) {
+    return `+${digits}`;
+  }
+  if (trimmed.startsWith('00')) {
+    return `+${digits.substring(2)}`;
+  }
+  if (trimmed.startsWith('0') && digits.length >= 10) {
+    return `+92${digits.substring(1)}`;
+  }
+  if (digits.startsWith('92') && digits.length >= 11) {
+    return `+${digits}`;
+  }
+  if (digits.startsWith('3') && digits.length === 10) {
+    return `+92${digits}`;
+  }
+  if (digits.startsWith('1') && digits.length === 11) {
+    return `+${digits}`;
+  }
+  return digits.length >= 7 ? `+${digits}` : trimmed;
+}
+
+function phoneNumbersMatch(phoneA, phoneB) {
+  if (!phoneA || !phoneB) return false;
+  const normA = normalizePhoneNumber(phoneA);
+  const normB = normalizePhoneNumber(phoneB);
+  if (normA && normB && normA === normB) return true;
+  const digitsA = phoneA.replace(/\D/g, '');
+  const digitsB = phoneB.replace(/\D/g, '');
+  if (digitsA.length >= 7 && digitsB.length >= 7) {
+    if (digitsA === digitsB || digitsA.endsWith(digitsB) || digitsB.endsWith(digitsA)) return true;
+  }
+  return false;
+}
+
+function getRelationshipStatus(currentUserId, otherUserId) {
+  if (!currentUserId || !otherUserId || currentUserId === otherUserId) return 'NONE';
+  const myFriends = friendsMap.get(currentUserId);
+  if (myFriends && myFriends.has(otherUserId)) return 'FRIENDS';
+  const incoming = friendRequestsMap.get(currentUserId);
+  if (incoming && incoming.has(otherUserId)) return 'REQUEST_RECEIVED';
+  const targetIncoming = friendRequestsMap.get(otherUserId);
+  if (targetIncoming && targetIncoming.has(currentUserId)) return 'REQUEST_SENT';
+  return 'NONE';
+}
+
+function loadFriendsFromDisk() {
+  try {
+    if (fs.existsSync(FRIENDS_FILE)) {
+      const data = fs.readFileSync(FRIENDS_FILE, 'utf8');
+      const parsed = JSON.parse(data);
+      if (Array.isArray(parsed.friendships)) {
+        parsed.friendships.forEach(([u1, u2]) => {
+          if (!friendsMap.has(u1)) friendsMap.set(u1, new Set());
+          if (!friendsMap.has(u2)) friendsMap.set(u2, new Set());
+          friendsMap.get(u1).add(u2);
+          friendsMap.get(u2).add(u1);
+        });
+      }
+      if (Array.isArray(parsed.friendRequests)) {
+        parsed.friendRequests.forEach(({ recipientId, senderId }) => {
+          if (!friendRequestsMap.has(recipientId)) friendRequestsMap.set(recipientId, new Set());
+          friendRequestsMap.get(recipientId).add(senderId);
+        });
+      }
+    }
+  } catch (e) {
+    console.error('[Friends DB] Error loading friends from disk:', e);
+  }
+}
+
+function saveFriendsToDisk() {
+  try {
+    const friendships = [];
+    const seenPairs = new Set();
+    for (const [u1, set] of friendsMap.entries()) {
+      for (const u2 of set) {
+        const key = u1 < u2 ? `${u1}:${u2}` : `${u2}:${u1}`;
+        if (!seenPairs.has(key)) {
+          seenPairs.add(key);
+          friendships.push([u1, u2]);
+        }
+      }
+    }
+    const friendRequests = [];
+    for (const [recipientId, set] of friendRequestsMap.entries()) {
+      for (const senderId of set) {
+        friendRequests.push({ recipientId, senderId });
+      }
+    }
+    const payload = JSON.stringify({ version: 1, updatedAt: Date.now(), friendships, friendRequests }, null, 2);
+    const tmpFile = `${FRIENDS_FILE}.tmp.${Date.now()}`;
+    fs.writeFileSync(tmpFile, payload, 'utf8');
+    fs.renameSync(tmpFile, FRIENDS_FILE);
+  } catch (e) {
+    console.error('[Friends DB] Error saving friends to disk:', e);
+  }
+}
 
 /**
  * Load users from disk into memory
@@ -58,6 +166,11 @@ function loadUsersFromDisk() {
             }
             if (user.phoneNumber) {
               phoneIndex.set(user.phoneNumber, user.userId);
+              const norm = user.phoneNumberNormalized || normalizePhoneNumber(user.phoneNumber);
+              if (norm) {
+                user.phoneNumberNormalized = norm;
+                phoneIndex.set(norm, user.userId);
+              }
             }
           }
         });
@@ -86,6 +199,7 @@ function saveUsersToDisk() {
 
 // Initial load
 loadUsersFromDisk();
+loadFriendsFromDisk();
 
 /**
  * Sweeper: marks users as OFFLINE if no heartbeat in 2 minutes
@@ -265,6 +379,115 @@ app.get(['/api/health', '/health'], (req, res) => {
     providerConfigured: config.isConfigured,
     timestamp: new Date().toISOString(),
   });
+});
+
+/**
+ * POST /api/auth/register and POST /api/users/register
+ * Direct User Registration endpoint per PRD Section 1:
+ * When a user creates an OLIVE account:
+ * - Full name
+ * - Phone number (normalized to E.164)
+ * - Profile picture / anime avatar
+ * Stores user permanently in the shared backend database users/userId.
+ * Generates active session token so the user can immediately discover and add friends.
+ */
+app.post(['/api/auth/register', '/api/users/register'], (req, res) => {
+  try {
+    const rawPhone = req.body?.phoneNumber || req.body?.phone || '';
+    const rawName = (req.body?.name || req.body?.displayName || '').trim();
+    const rawUsername = (req.body?.username || '').trim();
+    const avatarUrl = req.body?.profilePicture || req.body?.profileImage || req.body?.avatarUrl || '';
+    const country = (req.body?.country || 'Pakistan').trim();
+    const bio = (req.body?.bio || 'Hey there! I am using OLIVE.').trim();
+
+    if (!rawPhone) {
+      return res.status(400).json({
+        success: false,
+        error: 'Phone number is required for registration.',
+      });
+    }
+
+    if (!rawName) {
+      return res.status(400).json({
+        success: false,
+        error: 'Full name is required for registration.',
+      });
+    }
+
+    const normalizedPhone = normalizePhoneNumber(rawPhone);
+    if (!normalizedPhone || normalizedPhone.replace(/\D/g, '').length < 7) {
+      return res.status(400).json({
+        success: false,
+        error: 'Invalid phone number format. Please provide a valid phone number with country code.',
+      });
+    }
+
+    const now = Date.now();
+    // Unique user ID: use client-provided ID or deterministic hash from normalized phone
+    const uidHash = crypto.createHash('sha256').update(`olive_${normalizedPhone}`).digest('hex').substring(0, 16);
+    const userId = req.body?.userId || (phoneIndex.has(normalizedPhone) ? phoneIndex.get(normalizedPhone) : `u_${uidHash}`);
+
+    const existingUser = usersMap.get(userId) || (phoneIndex.has(normalizedPhone) ? usersMap.get(phoneIndex.get(normalizedPhone)) : null);
+
+    const baseHandle = rawUsername ? rawUsername : `@${rawName.toLowerCase().replace(/\s+/g, '_').replace(/[^a-z0-9_]/g, '')}`;
+    const formattedUsername = formatUsername(baseHandle || '@user');
+
+    const userRecord = {
+      userId: userId,
+      name: rawName,
+      displayName: rawName,
+      username: formattedUsername,
+      phoneNumber: rawPhone,
+      phoneNumberNormalized: normalizedPhone,
+      profilePicture: avatarUrl || existingUser?.profilePicture || '',
+      profileImage: avatarUrl || existingUser?.profileImage || '',
+      bio: bio,
+      country: country,
+      membership: existingUser?.membership || 'BASIC',
+      onlineStatus: 'ONLINE',
+      isOnline: true,
+      lastSeen: now,
+      createdAt: existingUser?.createdAt || now,
+      updatedAt: now,
+      relationshipStatus: 'Add Friend',
+    };
+
+    // Update indexes and map
+    if (existingUser?.username) {
+      usernameIndex.delete(existingUser.username.toLowerCase());
+    }
+    usersMap.set(userId, userRecord);
+    usernameIndex.set(formattedUsername.toLowerCase(), userId);
+    phoneIndex.set(normalizedPhone, userId);
+
+    saveUsersToDisk();
+
+    // Create persistent session
+    const sessionToken = `olive_session_${crypto.randomBytes(32).toString('hex')}`;
+    const expiresAt = now + 365 * 24 * 60 * 60 * 1000;
+    activeSessions.set(sessionToken, {
+      phoneNumber: normalizedPhone,
+      userId: userId,
+      createdAt: now,
+      expiresAt: expiresAt,
+    });
+
+    console.log(`[User Registration] User registered successfully: ${userId} (${rawName}, ${normalizedPhone})`);
+
+    return res.json({
+      success: true,
+      sessionToken: sessionToken,
+      userId: userId,
+      user: sanitizeUser(userRecord, true),
+      message: 'User registered successfully on OLIVE shared database.',
+    });
+  } catch (err) {
+    console.error('[User Registration] Error registering user:', err);
+    return res.status(500).json({
+      success: false,
+      error: 'Server error during user registration. Please try again.',
+    });
+  }
 });
 
 /**
@@ -1016,6 +1239,353 @@ app.delete('/api/users/account', authenticateToken, (req, res) => {
       success: false,
       error: 'Failed to delete account.',
     });
+  }
+});
+
+// ============================================================================
+// --- PART 3: REAL FRIEND DISCOVERY & FRIEND REQUESTS ENDPOINTS ---
+// ============================================================================
+
+/**
+ * GET /api/users/registered
+ * Returns all real registered OLIVE users (excluding requester) with real relationship status.
+ */
+app.get('/api/users/registered', (req, res) => {
+  try {
+    const authHeader = req.headers['authorization'];
+    const token = (authHeader && authHeader.startsWith('Bearer ')) ? authHeader.substring(7) : (req.query.sessionToken);
+    const session = token ? activeSessions.get(token) : null;
+    const currentUserId = session ? session.userId : null;
+
+    const list = [];
+    for (const user of usersMap.values()) {
+      if (currentUserId && user.userId === currentUserId) continue;
+      const rel = currentUserId ? getRelationshipStatus(currentUserId, user.userId) : 'NONE';
+      list.push({
+        ...sanitizeUser(user, false),
+        relationshipStatus: rel,
+      });
+    }
+
+    return res.json({
+      success: true,
+      users: list,
+    });
+  } catch (err) {
+    console.error('[Users Registered] Error:', err);
+    return res.status(500).json({ success: false, error: 'Failed to retrieve registered users' });
+  }
+});
+
+/**
+ * GET /api/users/by-phone
+ * Search registered account by normalized or raw phone number.
+ */
+app.get('/api/users/by-phone', (req, res) => {
+  try {
+    const rawPhone = (req.query.phone || '').toString().trim();
+    if (!rawPhone || rawPhone.length < 5) {
+      return res.status(400).json({ success: false, error: 'Valid phone number is required.' });
+    }
+
+    const authHeader = req.headers['authorization'];
+    const token = (authHeader && authHeader.startsWith('Bearer ')) ? authHeader.substring(7) : (req.query.sessionToken);
+    const session = token ? activeSessions.get(token) : null;
+    const currentUserId = session ? session.userId : null;
+
+    let matchedUser = null;
+    for (const user of usersMap.values()) {
+      if (phoneNumbersMatch(user.phoneNumber, rawPhone)) {
+        matchedUser = user;
+        break;
+      }
+    }
+
+    if (!matchedUser) {
+      return res.status(404).json({
+        success: false,
+        notFound: true,
+        message: 'No account found for this phone number.',
+      });
+    }
+
+    const rel = currentUserId ? getRelationshipStatus(currentUserId, matchedUser.userId) : 'NONE';
+    const isOwner = currentUserId === matchedUser.userId;
+
+    return res.json({
+      success: true,
+      user: {
+        ...sanitizeUser(matchedUser, isOwner),
+        relationshipStatus: rel,
+      },
+    });
+  } catch (err) {
+    console.error('[User by phone] Error:', err);
+    return res.status(500).json({ success: false, error: 'Server error searching user by phone' });
+  }
+});
+
+/**
+ * POST /api/users/match-contacts
+ * Takes a list of contact phone numbers and partitions them into matched registered users and unregistered numbers.
+ */
+app.post('/api/users/match-contacts', (req, res) => {
+  try {
+    const phoneNumbers = Array.isArray(req.body?.phoneNumbers) ? req.body.phoneNumbers : [];
+    const authHeader = req.headers['authorization'];
+    const token = (authHeader && authHeader.startsWith('Bearer ')) ? authHeader.substring(7) : (req.body?.sessionToken);
+    const session = token ? activeSessions.get(token) : null;
+    const currentUserId = session ? session.userId : null;
+
+    const matchedUsers = [];
+    const matchedPhones = new Set();
+
+    for (const rawPhone of phoneNumbers) {
+      const normInput = normalizePhoneNumber(rawPhone);
+      for (const user of usersMap.values()) {
+        if (currentUserId && user.userId === currentUserId) continue;
+        const userNorm = user.phoneNumberNormalized || normalizePhoneNumber(user.phoneNumber);
+        if ((normInput && userNorm && normInput === userNorm) ||
+            phoneNumbersMatch(user.phoneNumber, rawPhone) ||
+            phoneNumbersMatch(userNorm, normInput)) {
+          if (!matchedPhones.has(user.userId)) {
+            matchedPhones.add(user.userId);
+            const rel = currentUserId ? getRelationshipStatus(currentUserId, user.userId) : 'NONE';
+            matchedUsers.push({
+              ...sanitizeUser(user, false),
+              relationshipStatus: rel,
+            });
+          }
+          break;
+        }
+      }
+    }
+
+    const unregisteredNumbers = phoneNumbers.filter(p => {
+      const normInput = normalizePhoneNumber(p);
+      return !Array.from(usersMap.values()).some(u => {
+        const userNorm = u.phoneNumberNormalized || normalizePhoneNumber(u.phoneNumber);
+        return (normInput && userNorm && normInput === userNorm) ||
+               phoneNumbersMatch(u.phoneNumber, p) ||
+               phoneNumbersMatch(userNorm, normInput);
+      });
+    });
+
+    return res.json({
+      success: true,
+      matchedUsers,
+      unregisteredNumbers,
+    });
+  } catch (err) {
+    console.error('[Match Contacts] Error:', err);
+    return res.status(500).json({ success: false, error: 'Error matching contacts' });
+  }
+});
+
+/**
+ * GET /api/friends
+ * Returns all accepted friends of the authenticated user.
+ */
+app.get('/api/friends', authenticateToken, (req, res) => {
+  try {
+    const friendIds = friendsMap.get(req.userId) || new Set();
+    const friends = [];
+    for (const friendId of friendIds) {
+      const user = usersMap.get(friendId);
+      if (user) {
+        friends.push({
+          ...sanitizeUser(user, false),
+          relationshipStatus: 'FRIENDS',
+        });
+      }
+    }
+    return res.json({ success: true, friends });
+  } catch (err) {
+    console.error('[Get Friends] Error:', err);
+    return res.status(500).json({ success: false, error: 'Failed to retrieve friends.' });
+  }
+});
+
+/**
+ * GET /api/friends/requests
+ * Returns incoming and outgoing friend requests for authenticated user.
+ */
+app.get('/api/friends/requests', authenticateToken, (req, res) => {
+  try {
+    const incomingIds = friendRequestsMap.get(req.userId) || new Set();
+    const incoming = [];
+    for (const senderId of incomingIds) {
+      const user = usersMap.get(senderId);
+      if (user) {
+        incoming.push({
+          ...sanitizeUser(user, false),
+          relationshipStatus: 'REQUEST_RECEIVED',
+        });
+      }
+    }
+
+    const sent = [];
+    for (const [recipientId, senders] of friendRequestsMap.entries()) {
+      if (senders.has(req.userId)) {
+        const user = usersMap.get(recipientId);
+        if (user) {
+          sent.push({
+            ...sanitizeUser(user, false),
+            relationshipStatus: 'REQUEST_SENT',
+          });
+        }
+      }
+    }
+
+    return res.json({ success: true, incoming, sent });
+  } catch (err) {
+    console.error('[Friend Requests] Error:', err);
+    return res.status(500).json({ success: false, error: 'Failed to retrieve requests.' });
+  }
+});
+
+/**
+ * POST /api/friends/request
+ * Send friend request or auto-accept if mutual request exists.
+ */
+app.post('/api/friends/request', authenticateToken, (req, res) => {
+  try {
+    const { targetUserId } = req.body || {};
+    if (!targetUserId || targetUserId === req.userId) {
+      return res.status(400).json({ success: false, error: 'Invalid target user.' });
+    }
+
+    const targetUser = usersMap.get(targetUserId);
+    if (!targetUser) {
+      return res.status(404).json({ success: false, error: 'Target user not found.' });
+    }
+
+    // Check if already friends
+    const myFriends = friendsMap.get(req.userId) || new Set();
+    if (myFriends.has(targetUserId)) {
+      return res.json({ success: true, status: 'FRIENDS', message: `You are already friends with ${targetUser.displayName}.` });
+    }
+
+    // Check if target already sent a request to me -> auto accept!
+    const myIncoming = friendRequestsMap.get(req.userId) || new Set();
+    if (myIncoming.has(targetUserId)) {
+      myIncoming.delete(targetUserId);
+      if (!friendsMap.has(req.userId)) friendsMap.set(req.userId, new Set());
+      if (!friendsMap.has(targetUserId)) friendsMap.set(targetUserId, new Set());
+      friendsMap.get(req.userId).add(targetUserId);
+      friendsMap.get(targetUserId).add(req.userId);
+      saveFriendsToDisk();
+      return res.json({
+        success: true,
+        status: 'FRIENDS',
+        message: `Accepted request from ${targetUser.displayName}! You are now friends. 🌿`,
+      });
+    }
+
+    // Add friend request
+    if (!friendRequestsMap.has(targetUserId)) friendRequestsMap.set(targetUserId, new Set());
+    friendRequestsMap.get(targetUserId).add(req.userId);
+    saveFriendsToDisk();
+
+    return res.json({
+      success: true,
+      status: 'REQUEST_SENT',
+      message: `Friend request sent to ${targetUser.displayName}!`,
+    });
+  } catch (err) {
+    console.error('[Send Request] Error:', err);
+    return res.status(500).json({ success: false, error: 'Failed to send friend request.' });
+  }
+});
+
+/**
+ * POST /api/friends/cancel-request
+ * Cancels sent friend request.
+ */
+app.post('/api/friends/cancel-request', authenticateToken, (req, res) => {
+  try {
+    const { targetUserId } = req.body || {};
+    if (targetUserId && friendRequestsMap.has(targetUserId)) {
+      friendRequestsMap.get(targetUserId).delete(req.userId);
+      saveFriendsToDisk();
+    }
+    return res.json({ success: true, message: 'Friend request cancelled.' });
+  } catch (err) {
+    console.error('[Cancel Request] Error:', err);
+    return res.status(500).json({ success: false, error: 'Failed to cancel request.' });
+  }
+});
+
+/**
+ * POST /api/friends/accept
+ * Accepts incoming friend request.
+ */
+app.post('/api/friends/accept', authenticateToken, (req, res) => {
+  try {
+    const requesterId = req.body?.requesterId || req.body?.targetUserId;
+    if (!requesterId) {
+      return res.status(400).json({ success: false, error: 'Requester user ID is required.' });
+    }
+
+    const myIncoming = friendRequestsMap.get(req.userId);
+    if (myIncoming) {
+      myIncoming.delete(requesterId);
+    }
+
+    if (!friendsMap.has(req.userId)) friendsMap.set(req.userId, new Set());
+    if (!friendsMap.has(requesterId)) friendsMap.set(requesterId, new Set());
+    friendsMap.get(req.userId).add(requesterId);
+    friendsMap.get(requesterId).add(req.userId);
+
+    saveFriendsToDisk();
+
+    const requester = usersMap.get(requesterId);
+    return res.json({
+      success: true,
+      status: 'FRIENDS',
+      message: `Added ${requester?.displayName || 'user'} as a friend! 🎉`,
+    });
+  } catch (err) {
+    console.error('[Accept Friend] Error:', err);
+    return res.status(500).json({ success: false, error: 'Failed to accept friend request.' });
+  }
+});
+
+/**
+ * POST /api/friends/decline
+ * Declines incoming friend request.
+ */
+app.post('/api/friends/decline', authenticateToken, (req, res) => {
+  try {
+    const requesterId = req.body?.requesterId || req.body?.targetUserId;
+    if (requesterId) {
+      const myIncoming = friendRequestsMap.get(req.userId);
+      if (myIncoming) {
+        myIncoming.delete(requesterId);
+        saveFriendsToDisk();
+      }
+    }
+    return res.json({ success: true, message: 'Friend request declined.' });
+  } catch (err) {
+    console.error('[Decline Friend] Error:', err);
+    return res.status(500).json({ success: false, error: 'Failed to decline friend request.' });
+  }
+});
+
+/**
+ * DELETE /api/friends/:friendId
+ * Removes friend.
+ */
+app.delete('/api/friends/:friendId', authenticateToken, (req, res) => {
+  try {
+    const { friendId } = req.params;
+    if (friendsMap.has(req.userId)) friendsMap.get(req.userId).delete(friendId);
+    if (friendsMap.has(friendId)) friendsMap.get(friendId).delete(req.userId);
+    saveFriendsToDisk();
+    return res.json({ success: true, message: 'Removed friend.' });
+  } catch (err) {
+    console.error('[Remove Friend] Error:', err);
+    return res.status(500).json({ success: false, error: 'Failed to remove friend.' });
   }
 });
 

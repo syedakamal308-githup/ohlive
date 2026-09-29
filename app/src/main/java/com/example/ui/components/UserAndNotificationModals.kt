@@ -19,12 +19,14 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Block
+import androidx.compose.material.icons.filled.Call
 import androidx.compose.material.icons.filled.ChatBubble
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Notifications
 import androidx.compose.material.icons.filled.PersonAdd
 import androidx.compose.material.icons.filled.PersonRemove
+import androidx.compose.material.icons.filled.SportsEsports
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.filled.WavingHand
 import androidx.compose.material3.AlertDialog
@@ -226,6 +228,8 @@ fun UserDetailDialog(
   onDismiss: () -> Unit,
   onStartChat: (User) -> Unit,
   onWave: (User) -> Unit,
+  onVoiceCall: (User) -> Unit = {},
+  onPlayGame: (User) -> Unit = {},
   onSendFriendRequest: (User) -> Unit = {},
   onAcceptRequest: (User) -> Unit = {},
   onDeclineRequest: (User) -> Unit = {},
@@ -519,23 +523,55 @@ fun UserDetailDialog(
 
             Row(
               modifier = Modifier.fillMaxWidth(),
-              horizontalArrangement = Arrangement.spacedBy(10.dp),
+              horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
               Button(
                 onClick = {
                   onDismiss()
                   onStartChat(user)
                 },
-                shape = RoundedCornerShape(percent = 50),
+                shape = RoundedCornerShape(12.dp),
                 colors = ButtonDefaults.buttonColors(
                   containerColor = OlivePrimary,
                   contentColor = OliveOnPrimary,
                 ),
                 modifier = Modifier.weight(1f),
               ) {
-                Icon(Icons.Filled.ChatBubble, contentDescription = null, modifier = Modifier.size(16.dp))
-                Spacer(modifier = Modifier.width(6.dp))
-                Text("Message", fontWeight = FontWeight.Bold)
+                Icon(Icons.Filled.ChatBubble, contentDescription = null, modifier = Modifier.size(15.dp))
+                Spacer(modifier = Modifier.width(4.dp))
+                Text("Chat", fontWeight = FontWeight.Bold, fontSize = 12.sp)
+              }
+              Button(
+                onClick = {
+                  onDismiss()
+                  onVoiceCall(user)
+                },
+                shape = RoundedCornerShape(12.dp),
+                colors = ButtonDefaults.buttonColors(
+                  containerColor = Color(0xFF2E7D32),
+                  contentColor = Color.White,
+                ),
+                modifier = Modifier.weight(1f),
+              ) {
+                Icon(Icons.Filled.Call, contentDescription = null, modifier = Modifier.size(15.dp))
+                Spacer(modifier = Modifier.width(4.dp))
+                Text("Call", fontWeight = FontWeight.Bold, fontSize = 12.sp)
+              }
+              Button(
+                onClick = {
+                  onDismiss()
+                  onPlayGame(user)
+                },
+                shape = RoundedCornerShape(12.dp),
+                colors = ButtonDefaults.buttonColors(
+                  containerColor = OlivePrimaryContainer,
+                  contentColor = OlivePrimary,
+                ),
+                modifier = Modifier.weight(1f),
+              ) {
+                Icon(Icons.Filled.SportsEsports, contentDescription = null, modifier = Modifier.size(15.dp))
+                Spacer(modifier = Modifier.width(4.dp))
+                Text("Play", fontWeight = FontWeight.Bold, fontSize = 12.sp)
               }
             }
           }

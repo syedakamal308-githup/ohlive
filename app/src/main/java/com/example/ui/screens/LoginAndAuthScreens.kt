@@ -34,8 +34,19 @@ import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.ArrowForward
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
+import androidx.compose.material3.ripple
+import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.material.icons.filled.AddPhotoAlternate
 import androidx.compose.material.icons.filled.ArrowDropDown
+import androidx.compose.material.icons.filled.Call
 import androidx.compose.material.icons.filled.Chat
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.CheckCircle
@@ -45,6 +56,7 @@ import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Image
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Person
+import androidx.compose.material.icons.filled.Phone
 import androidx.compose.material.icons.filled.Public
 import androidx.compose.material.icons.filled.Security
 import androidx.compose.material.icons.filled.Shield
@@ -179,7 +191,9 @@ fun LoginAndAuthScreen(
   val fullFormattedPhone = "${selectedCountry.dialCode} ${phoneInput.trim()}"
 
   Box(
-    modifier = modifier.fillMaxSize(),
+    modifier = modifier
+      .fillMaxSize()
+      .background(Color(0xFF131B0D).copy(alpha = 0.35f)),
   ) {
     when (currentStep) {
       AuthStep.REGISTRATION -> {
@@ -242,6 +256,8 @@ fun LoginAndAuthScreen(
                   return@launch
                 }
 
+                val normalizedPhone = RealBackendRepository.normalizePhone(formattedE164)
+
                 val uid = "user_${System.currentTimeMillis()}_${cleanDigits.takeLast(4)}"
                 val baseHandle = trimmedName.lowercase().replace(" ", "_").filter { it.isLetterOrDigit() || it == '_' }
                 val username = "@${baseHandle.ifEmpty { "user" }}"
@@ -250,7 +266,7 @@ fun LoginAndAuthScreen(
                   id = uid,
                   name = trimmedName,
                   username = username,
-                  phone = formattedE164,
+                  phone = normalizedPhone,
                   country = selectedCountry.name,
                   countryFlag = selectedCountry.flag,
                   avatarUrl = selectedAvatar.avatarUrl,
@@ -265,14 +281,30 @@ fun LoginAndAuthScreen(
                   accountState = com.example.model.AccountState.ACTIVE,
                 )
 
-                // Save permanently
-                sessionManager.saveUser(newUser)
-                RealBackendRepository.registerAccount(newUser)
-                sessionManager.saveRegisteredUserAccount(newUser)
+                // 1. Authoritative Shared Backend Registration (PRD Section 1)
+                var sessionToken = "session_${newUser.id}_${System.currentTimeMillis()}"
+                try {
+                  val backendResult = com.example.data.api.ExternalSmsAuthRepository.registerUserDirect(
+                    userId = uid,
+                    name = trimmedName,
+                    phone = normalizedPhone,
+                    avatarUrl = selectedAvatar.avatarUrl,
+                    username = username,
+                    country = selectedCountry.name,
+                  )
+                  if (backendResult.isSuccess) {
+                    val (savedBackendUser, token) = backendResult.getOrThrow()
+                    sessionToken = token
+                    Log.i("OLIVE_AUTH", "Saved to shared backend DB: ${savedBackendUser.id}")
+                  }
+                } catch (e: Exception) {
+                  Log.w("OLIVE_AUTH", "Non-blocking backend registration: ${e.message}")
+                }
 
+                // 2. Firestore Persistence (PRD Section 1)
                 try {
                   if (FirebaseBackendService.getFirestore() != null) {
-                    kotlinx.coroutines.withTimeoutOrNull(2000L) {
+                    kotlinx.coroutines.withTimeoutOrNull(2500L) {
                       FirebaseBackendService.saveUserProfile(newUser)
                     }
                   }
@@ -280,9 +312,13 @@ fun LoginAndAuthScreen(
                   Log.w("OLIVE_AUTH", "Non-blocking Firestore sync: ${e.localizedMessage}")
                 }
 
+                // 3. Local session & persistent registry
+                sessionManager.saveUser(newUser)
+                RealBackendRepository.registerAccount(newUser)
+                sessionManager.saveRegisteredUserAccount(newUser)
+
                 Log.i("OLIVE_AUTH", "REGISTRATION_SUCCESS: userId=${newUser.id}, name=${newUser.name}, phone=${newUser.phone}")
 
-                val sessionToken = "session_${newUser.id}_${System.currentTimeMillis()}"
                 val session = AuthSession(
                   token = sessionToken,
                   userId = newUser.id,
@@ -290,6 +326,13 @@ fun LoginAndAuthScreen(
                   expiresAtMillis = System.currentTimeMillis() + 365L * 24 * 60 * 60 * 1000L,
                 )
                 sessionManager.saveSession(session.token, newUser.id, session.expiresAtMillis)
+
+                // Synchronize all registered accounts from shared DB immediately
+                try {
+                  RealBackendRepository.syncRegisteredAccounts(sessionToken)
+                } catch (e: Exception) {
+                  Log.w("OLIVE_AUTH", "Initial sync registered accounts: ${e.message}")
+                }
 
                 isProcessing = false
                 onLoginSuccess(newUser, session)
@@ -737,127 +780,255 @@ fun AuthRegistrationView(
   var showAvatarGallery by remember { mutableStateOf(false) }
   var showCountryPicker by remember { mutableStateOf(false) }
 
+  val interactionSource = remember { MutableInteractionSource() }
+  val isPressed by interactionSource.collectIsPressedAsState()
+  val buttonScale by animateFloatAsState(
+    targetValue = if (isPressed) 0.97f else 1f,
+    animationSpec = spring(dampingRatio = 0.7f, stiffness = 400f),
+    label = "button_scale"
+  )
+
   Column(
     modifier = Modifier
       .fillMaxSize()
       .verticalScroll(rememberScrollState())
-      .padding(horizontal = 24.dp, vertical = 20.dp)
+      .padding(horizontal = 22.dp, vertical = 20.dp)
       .testTag("auth_registration_view"),
     horizontalAlignment = Alignment.CenterHorizontally,
     verticalArrangement = Arrangement.spacedBy(16.dp),
   ) {
-    // Top App Branding
-    Surface(
-      shape = RoundedCornerShape(24.dp),
-      color = NaturalPrimary,
-      shadowElevation = 6.dp,
-      modifier = Modifier.size(72.dp),
+    // 8. Top Action Buttons / Branding Header
+    Row(
+      modifier = Modifier.fillMaxWidth(),
+      horizontalArrangement = Arrangement.SpaceBetween,
+      verticalAlignment = Alignment.CenterVertically,
     ) {
-      Box(contentAlignment = Alignment.Center) {
-        Icon(
-          imageVector = Icons.Filled.Shield,
-          contentDescription = "OLIVE Logo",
-          tint = Color.White,
-          modifier = Modifier.size(42.dp),
-        )
+      // Transparent olive glass logo icon
+      Surface(
+        shape = CircleShape,
+        color = Color(0x332A381D),
+        border = BorderStroke(1.dp, Color(0x666B8349)),
+        shadowElevation = 2.dp,
+        modifier = Modifier.size(46.dp),
+      ) {
+        Box(contentAlignment = Alignment.Center) {
+          Icon(
+            imageVector = Icons.Filled.Shield,
+            contentDescription = "OLIVE Logo",
+            tint = Color(0xFFDFE6C8),
+            modifier = Modifier.size(24.dp),
+          )
+        }
+      }
+
+      // Mode switch: Register / Login glass pill
+      Surface(
+        shape = RoundedCornerShape(percent = 50),
+        color = Color(0x401E2A15),
+        border = BorderStroke(1.dp, Color(0x336B8349)),
+      ) {
+        Row(
+          modifier = Modifier.padding(3.dp),
+          horizontalArrangement = Arrangement.spacedBy(2.dp),
+          verticalAlignment = Alignment.CenterVertically,
+        ) {
+          Surface(
+            shape = RoundedCornerShape(percent = 50),
+            color = Color(0xFF384A22),
+            border = BorderStroke(1.dp, Color(0x608FAF45)),
+          ) {
+            Text(
+              text = "Create Account",
+              fontWeight = FontWeight.Bold,
+              fontSize = 12.sp,
+              color = Color(0xFFF7F9EE),
+              modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp),
+            )
+          }
+          Surface(
+            shape = RoundedCornerShape(percent = 50),
+            color = Color.Transparent,
+            modifier = Modifier
+              .clickable { onGoToLogin() }
+              .testTag("login_button"),
+          ) {
+            Text(
+              text = "Log In",
+              fontWeight = FontWeight.SemiBold,
+              fontSize = 12.sp,
+              color = Color(0xFFBAC7A7),
+              modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp),
+            )
+          }
+        }
       }
     }
 
-    Text(
-      text = "Welcome to OLIVE",
-      style = MaterialTheme.typography.headlineMedium.copy(
-        fontWeight = FontWeight.Bold,
-        color = NaturalPrimary,
-      ),
-      textAlign = TextAlign.Center,
-      modifier = Modifier.testTag("auth_welcome_title"),
-    )
-
-    Text(
-      text = "Private chatting for real contacts. Create your account to start chatting.",
-      style = MaterialTheme.typography.bodyMedium.copy(
-        color = NaturalOnSurfaceVariant,
-        textAlign = TextAlign.Center,
-      ),
-      modifier = Modifier.padding(horizontal = 8.dp),
-    )
-
-    // Mode switch: Register / Login pills
-    Surface(
-      shape = RoundedCornerShape(percent = 50),
-      color = NaturalPrimaryContainer.copy(alpha = 0.5f),
+    // Title & Subtitle with Light-Cream typography
+    Column(
+      horizontalAlignment = Alignment.CenterHorizontally,
+      verticalArrangement = Arrangement.spacedBy(4.dp),
       modifier = Modifier.padding(vertical = 4.dp),
     ) {
-      Row(
-        modifier = Modifier.padding(4.dp),
-        horizontalArrangement = Arrangement.spacedBy(4.dp),
-      ) {
-        Surface(
-          shape = RoundedCornerShape(percent = 50),
-          color = NaturalPrimary,
-        ) {
-          Text(
-            text = "Create Account",
-            fontWeight = FontWeight.Bold,
-            fontSize = 13.sp,
-            color = Color.White,
-            modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
-          )
-        }
-        Surface(
-          shape = RoundedCornerShape(percent = 50),
-          color = Color.Transparent,
-          modifier = Modifier
-            .clickable { onGoToLogin() }
-            .testTag("login_button"),
-        ) {
-          Text(
-            text = "Log In",
-            fontWeight = FontWeight.SemiBold,
-            fontSize = 13.sp,
-            color = NaturalPrimary,
-            modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
-          )
-        }
-      }
+      Text(
+        text = "Welcome to OLIVE",
+        style = MaterialTheme.typography.headlineMedium.copy(
+          fontWeight = FontWeight.Bold,
+          color = Color(0xFFF1F4E8),
+        ),
+        textAlign = TextAlign.Center,
+        modifier = Modifier.testTag("auth_welcome_title"),
+      )
+
+      Text(
+        text = "Private chatting for real contacts. Create your account to start chatting.",
+        style = MaterialTheme.typography.bodyMedium.copy(
+          color = Color(0xFFBAC7A7),
+          textAlign = TextAlign.Center,
+        ),
+        modifier = Modifier.padding(horizontal = 12.dp),
+      )
     }
 
-    Card(
-      shape = RoundedCornerShape(20.dp),
-      colors = CardDefaults.cardColors(containerColor = com.example.ui.theme.DarkOliveSecondary),
-      border = androidx.compose.foundation.BorderStroke(1.dp, com.example.ui.theme.DarkOliveCardBorder),
+    // Main Card: Semi-transparent dark-olive glass panel (ZERO white rectangular patches)
+    Surface(
+      shape = RoundedCornerShape(22.dp),
+      color = Color(0xCC1A2512), // Semi-transparent dark olive glass (~80% opacity)
+      border = BorderStroke(1.dp, Color(0x556B8349)), // Subtle olive border
+      shadowElevation = 4.dp,
       modifier = Modifier.fillMaxWidth(),
     ) {
       Column(
-        modifier = Modifier.padding(18.dp),
-        verticalArrangement = Arrangement.spacedBy(16.dp),
+        modifier = Modifier.padding(20.dp),
+        verticalArrangement = Arrangement.spacedBy(18.dp),
       ) {
-        // Field 1: Full Name
+        // 3. PROFILE PICTURE SECTION (Clean circular avatar, NO white rectangular background)
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+          Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+          ) {
+            Text(
+              text = "Anime Profile Picture",
+              style = MaterialTheme.typography.labelMedium.copy(
+                fontWeight = FontWeight.Bold,
+                color = Color(0xFFDFE6C8),
+              ),
+            )
+            Text(
+              text = "100 Famous Characters",
+              style = MaterialTheme.typography.labelSmall.copy(
+                color = Color(0xFFBAC7A7),
+              ),
+            )
+          }
+
+          Row(
+            modifier = Modifier
+              .fillMaxWidth()
+              .testTag("anime_pfp_selector_card"),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(14.dp),
+          ) {
+            // Circular anime profile picture with thin cream/olive-gold circular border
+            Box(
+              modifier = Modifier
+                .size(62.dp)
+                .clip(CircleShape)
+                .background(Color(0xFF243218))
+                .border(2.dp, Color(0xFFD6C89E), CircleShape)
+                .clickable { showAvatarGallery = true },
+            ) {
+              AsyncImage(
+                model = ImageRequest.Builder(LocalContext.current)
+                  .data(selectedAvatar.avatarUrl)
+                  .crossfade(true)
+                  .build(),
+                contentDescription = selectedAvatar.name,
+                contentScale = ContentScale.Crop,
+                modifier = Modifier.fillMaxSize(),
+              )
+            }
+
+            Column(modifier = Modifier.weight(1f)) {
+              Text(
+                text = selectedAvatar.name,
+                fontWeight = FontWeight.Bold,
+                fontSize = 15.sp,
+                color = Color(0xFFF1F4E8),
+              )
+              Text(
+                text = selectedAvatar.series,
+                fontSize = 12.sp,
+                color = Color(0xFFBAC7A7),
+              )
+            }
+
+            // Compact dark-olive pill with cream text: [ Change ]
+            Surface(
+              shape = RoundedCornerShape(percent = 50),
+              color = Color(0xFF28361C),
+              border = BorderStroke(1.dp, Color(0x808FAF45)),
+              shadowElevation = 2.dp,
+              modifier = Modifier
+                .clickable { showAvatarGallery = true }
+                .testTag("change_pfp_button"),
+            ) {
+              Row(
+                modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
+              ) {
+                Icon(
+                  imageVector = Icons.Filled.Edit,
+                  contentDescription = null,
+                  tint = Color(0xFFF1F4E8),
+                  modifier = Modifier.size(13.dp),
+                )
+                Text(
+                  text = "Change",
+                  fontSize = 13.sp,
+                  fontWeight = FontWeight.Bold,
+                  color = Color(0xFFF1F4E8),
+                )
+              }
+            }
+          }
+        }
+
+        // 5. FULL NAME FIELD
         Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
           Text(
             text = "Full Name",
             style = MaterialTheme.typography.labelMedium.copy(
               fontWeight = FontWeight.Bold,
-              color = NaturalPrimary,
+              color = Color(0xFFDFE6C8),
             ),
           )
           OutlinedTextField(
             value = name,
             onValueChange = onNameChange,
-            placeholder = { Text("e.g. Alex Morgan") },
+            placeholder = { Text("e.g. Alex Morgan", color = Color(0xFF8A9A7B)) },
             leadingIcon = {
-              Icon(Icons.Filled.Person, contentDescription = null, tint = NaturalPrimary)
+              Icon(
+                Icons.Filled.Person,
+                contentDescription = null,
+                tint = Color(0xFFBAC7A7),
+                modifier = Modifier.size(20.dp),
+              )
             },
             singleLine = true,
             keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Words),
             shape = RoundedCornerShape(14.dp),
             colors = OutlinedTextFieldDefaults.colors(
-              focusedBorderColor = NaturalPrimary,
-              unfocusedBorderColor = com.example.ui.theme.DarkOliveCardBorder,
-              focusedContainerColor = com.example.ui.theme.DarkOliveSurfaceVariant,
-              unfocusedContainerColor = com.example.ui.theme.DarkOliveSurfaceVariant,
-              focusedTextColor = com.example.ui.theme.DarkOliveText,
-              unfocusedTextColor = com.example.ui.theme.DarkOliveText,
+              focusedBorderColor = Color(0xFFB0C878),
+              unfocusedBorderColor = Color(0x666B8349),
+              focusedContainerColor = Color(0xB31E2A15),
+              unfocusedContainerColor = Color(0xB31E2A15),
+              focusedTextColor = Color(0xFFF1F4E8),
+              unfocusedTextColor = Color(0xFFF1F4E8),
+              cursorColor = Color(0xFFB0C878),
             ),
             modifier = Modifier
               .fillMaxWidth()
@@ -865,13 +1036,13 @@ fun AuthRegistrationView(
           )
         }
 
-        // Field 2: Phone Number with Country Code
+        // 4. PHONE NUMBER FIELD
         Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
           Text(
             text = "Phone Number",
             style = MaterialTheme.typography.labelMedium.copy(
               fontWeight = FontWeight.Bold,
-              color = NaturalPrimary,
+              color = Color(0xFFDFE6C8),
             ),
           )
           Row(
@@ -879,11 +1050,12 @@ fun AuthRegistrationView(
             horizontalArrangement = Arrangement.spacedBy(8.dp),
             verticalAlignment = Alignment.CenterVertically,
           ) {
+            // Country selector glass pill
             Box {
               Surface(
                 shape = RoundedCornerShape(14.dp),
-                color = com.example.ui.theme.DarkOliveSurfaceVariant,
-                border = androidx.compose.foundation.BorderStroke(1.dp, com.example.ui.theme.DarkOliveCardBorder),
+                color = Color(0xB31E2A15),
+                border = BorderStroke(1.dp, Color(0x666B8349)),
                 modifier = Modifier
                   .height(56.dp)
                   .clickable { showCountryPicker = true }
@@ -898,20 +1070,30 @@ fun AuthRegistrationView(
                   Text(
                     selectedCountry.dialCode,
                     fontWeight = FontWeight.Bold,
-                    color = NaturalPrimary,
+                    color = Color(0xFFF1F4E8),
                     fontSize = 14.sp,
                   )
-                  Icon(Icons.Filled.ArrowDropDown, contentDescription = null, tint = NaturalPrimary)
+                  Icon(
+                    Icons.Filled.ArrowDropDown,
+                    contentDescription = null,
+                    tint = Color(0xFFBAC7A7),
+                  )
                 }
               }
 
               DropdownMenu(
                 expanded = showCountryPicker,
                 onDismissRequest = { showCountryPicker = false },
+                modifier = Modifier.background(Color(0xFF1E2A15)),
               ) {
                 SampleData.countries.forEach { country ->
                   DropdownMenuItem(
-                    text = { Text("${country.flag} ${country.name} (${country.dialCode})") },
+                    text = {
+                      Text(
+                        "${country.flag} ${country.name} (${country.dialCode})",
+                        color = Color(0xFFF1F4E8),
+                      )
+                    },
                     onClick = {
                       onCountrySelected(country)
                       showCountryPicker = false
@@ -921,20 +1103,30 @@ fun AuthRegistrationView(
               }
             }
 
+            // Phone digits input with phone icon
             OutlinedTextField(
               value = phoneNumber,
               onValueChange = onPhoneChange,
-              placeholder = { Text("300 1234567") },
+              placeholder = { Text("300 1234567", color = Color(0xFF8A9A7B)) },
+              leadingIcon = {
+                Icon(
+                  Icons.Filled.Call,
+                  contentDescription = null,
+                  tint = Color(0xFFBAC7A7),
+                  modifier = Modifier.size(19.dp),
+                )
+              },
               singleLine = true,
               keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone),
               shape = RoundedCornerShape(14.dp),
               colors = OutlinedTextFieldDefaults.colors(
-                focusedBorderColor = NaturalPrimary,
-                unfocusedBorderColor = com.example.ui.theme.DarkOliveCardBorder,
-                focusedContainerColor = com.example.ui.theme.DarkOliveSurfaceVariant,
-                unfocusedContainerColor = com.example.ui.theme.DarkOliveSurfaceVariant,
-                focusedTextColor = com.example.ui.theme.DarkOliveText,
-                unfocusedTextColor = com.example.ui.theme.DarkOliveText,
+                focusedBorderColor = Color(0xFFB0C878),
+                unfocusedBorderColor = Color(0x666B8349),
+                focusedContainerColor = Color(0xB31E2A15),
+                unfocusedContainerColor = Color(0xB31E2A15),
+                focusedTextColor = Color(0xFFF1F4E8),
+                unfocusedTextColor = Color(0xFFF1F4E8),
+                cursorColor = Color(0xFFB0C878),
               ),
               modifier = Modifier
                 .weight(1f)
@@ -943,110 +1135,31 @@ fun AuthRegistrationView(
             )
           }
         }
-
-        // Field 3: Anime Character Profile Picture Selection
-        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-          Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically,
-          ) {
-            Text(
-              text = "Anime Profile Picture",
-              style = MaterialTheme.typography.labelMedium.copy(
-                fontWeight = FontWeight.Bold,
-                color = NaturalPrimary,
-              ),
-            )
-            Text(
-              text = "100 Famous Characters",
-              style = MaterialTheme.typography.labelSmall.copy(
-                color = NaturalOnSurfaceVariant,
-              ),
-            )
-          }
-
-          Surface(
-            shape = RoundedCornerShape(14.dp),
-            color = Color(0xFFF5F9F4),
-            border = androidx.compose.foundation.BorderStroke(1.dp, NaturalPrimary.copy(alpha = 0.25f)),
-            modifier = Modifier
-              .fillMaxWidth()
-              .clickable { showAvatarGallery = true }
-              .testTag("anime_pfp_selector_card"),
-          ) {
-            Row(
-              modifier = Modifier.padding(12.dp),
-              verticalAlignment = Alignment.CenterVertically,
-              horizontalArrangement = Arrangement.spacedBy(12.dp),
-            ) {
-              Box(
-                modifier = Modifier
-                  .size(54.dp)
-                  .clip(CircleShape)
-                  .background(Color(0xFFE2E8F0))
-                  .border(2.dp, NaturalPrimary, CircleShape),
-              ) {
-                AsyncImage(
-                  model = ImageRequest.Builder(LocalContext.current)
-                    .data(selectedAvatar.avatarUrl)
-                    .crossfade(true)
-                    .build(),
-                  contentDescription = selectedAvatar.name,
-                  contentScale = ContentScale.Crop,
-                  modifier = Modifier.fillMaxSize(),
-                )
-              }
-
-              Column(modifier = Modifier.weight(1f)) {
-                Text(
-                  text = selectedAvatar.name,
-                  fontWeight = FontWeight.Bold,
-                  fontSize = 15.sp,
-                  color = NaturalPrimary,
-                )
-                Text(
-                  text = selectedAvatar.series,
-                  fontSize = 12.sp,
-                  color = NaturalOnSurfaceVariant,
-                )
-              }
-
-              OutlinedButton(
-                onClick = { showAvatarGallery = true },
-                shape = RoundedCornerShape(percent = 50),
-                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
-                modifier = Modifier.testTag("change_pfp_button"),
-              ) {
-                Text("Change", fontSize = 12.sp, fontWeight = FontWeight.Bold)
-              }
-            }
-          }
-        }
       }
     }
 
-    // Error Message Card
+    // Error Message (Dark ruby / olive glass, no bright white card!)
     if (errorMessage != null) {
-      Card(
-        shape = RoundedCornerShape(12.dp),
-        colors = CardDefaults.cardColors(containerColor = Color(0xFFFDE8E8)),
+      Surface(
+        shape = RoundedCornerShape(14.dp),
+        color = Color(0x403A1818),
+        border = BorderStroke(1.dp, Color(0xFFE57373).copy(alpha = 0.6f)),
         modifier = Modifier.fillMaxWidth(),
       ) {
         Row(
-          modifier = Modifier.padding(12.dp),
+          modifier = Modifier.padding(14.dp),
           verticalAlignment = Alignment.CenterVertically,
-          horizontalArrangement = Arrangement.spacedBy(8.dp),
+          horizontalArrangement = Arrangement.spacedBy(10.dp),
         ) {
           Icon(
             Icons.Filled.Warning,
             contentDescription = null,
-            tint = Color(0xFFBA1A1A),
-            modifier = Modifier.size(18.dp),
+            tint = Color(0xFFFFB4AB),
+            modifier = Modifier.size(20.dp),
           )
           Text(
             text = errorMessage,
-            color = Color(0xFFBA1A1A),
+            color = Color(0xFFFFB4AB),
             style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.Medium),
             modifier = Modifier.weight(1f),
           )
@@ -1054,61 +1167,133 @@ fun AuthRegistrationView(
       }
     }
 
-    // Submit Button
-    Button(
-      onClick = onSubmit,
-      enabled = !isProcessing,
-      shape = RoundedCornerShape(16.dp),
-      colors = ButtonDefaults.buttonColors(containerColor = NaturalPrimary),
-      modifier = Modifier
-        .fillMaxWidth()
-        .height(56.dp)
-        .testTag("register_button")
-        .testTag("name_continue_button"),
-    ) {
+    // 6. MAIN "CREATE ACCOUNT & ENTER OLIVE" BUTTON (Prominent premium CTA)
+    val buttonGradient = remember(isProcessing) {
       if (isProcessing) {
-        CircularProgressIndicator(
-          color = Color.White,
-          modifier = Modifier.size(20.dp),
-          strokeWidth = 2.dp,
-        )
-        Spacer(modifier = Modifier.width(8.dp))
-        Text(
-          text = "CREATING ACCOUNT...",
-          fontWeight = FontWeight.Bold,
-          letterSpacing = 1.sp,
-          fontSize = 15.sp,
+        Brush.horizontalGradient(
+          listOf(Color(0xFF2B3A1C), Color(0xFF3B4F26), Color(0xFF2B3A1C))
         )
       } else {
-        Text(
-          text = "CREATE ACCOUNT & ENTER OLIVE",
-          fontWeight = FontWeight.Bold,
-          letterSpacing = 0.5.sp,
-          fontSize = 15.sp,
+        Brush.horizontalGradient(
+          listOf(Color(0xFF384A22), Color(0xFF556B2F), Color(0xFF425628))
         )
       }
     }
 
-    // Footer: Switch to login
+    Box(
+      modifier = Modifier
+        .fillMaxWidth()
+        .height(56.dp)
+        .graphicsLayer {
+          scaleX = buttonScale
+          scaleY = buttonScale
+        }
+        .shadow(
+          elevation = if (isPressed) 2.dp else 6.dp,
+          shape = RoundedCornerShape(percent = 50),
+          spotColor = Color(0xFF17210F),
+        )
+        .clip(RoundedCornerShape(percent = 50))
+        .background(buttonGradient)
+        .border(
+          width = 1.dp,
+          color = Color(0xFF8FAF45).copy(alpha = 0.5f),
+          shape = RoundedCornerShape(percent = 50),
+        )
+        .clickable(
+          enabled = !isProcessing,
+          interactionSource = interactionSource,
+          indication = ripple(color = Color(0xFFDFE6C8)),
+          onClick = onSubmit,
+        )
+        .testTag("register_button")
+        .testTag("name_continue_button"),
+      contentAlignment = Alignment.Center,
+    ) {
+      if (isProcessing) {
+        Row(
+          verticalAlignment = Alignment.CenterVertically,
+          horizontalArrangement = Arrangement.Center,
+        ) {
+          CircularProgressIndicator(
+            color = Color(0xFFF1F4E8),
+            modifier = Modifier.size(20.dp),
+            strokeWidth = 2.dp,
+          )
+          Spacer(modifier = Modifier.width(10.dp))
+          Text(
+            text = "CREATING ACCOUNT...",
+            fontWeight = FontWeight.Bold,
+            letterSpacing = 1.sp,
+            fontSize = 14.sp,
+            color = Color(0xFFF1F4E8),
+          )
+        }
+      } else {
+        Row(
+          verticalAlignment = Alignment.CenterVertically,
+          horizontalArrangement = Arrangement.Center,
+        ) {
+          Text(
+            text = "CREATE ACCOUNT",
+            fontWeight = FontWeight.ExtraBold,
+            letterSpacing = 0.8.sp,
+            fontSize = 14.sp,
+            color = Color(0xFFF7F9EE),
+          )
+          Spacer(modifier = Modifier.width(8.dp))
+          Icon(
+            imageVector = Icons.AutoMirrored.Filled.ArrowForward,
+            contentDescription = null,
+            tint = Color(0xFFDCE8BD),
+            modifier = Modifier.size(16.dp),
+          )
+          Spacer(modifier = Modifier.width(8.dp))
+          Text(
+            text = "ENTER OLIVE",
+            fontWeight = FontWeight.ExtraBold,
+            letterSpacing = 0.8.sp,
+            fontSize = 14.sp,
+            color = Color(0xFFDCE8BD),
+          )
+        }
+      }
+    }
+
+    // 7. LOGIN BUTTON ("Already have an account?  LOG IN")
     Row(
-      modifier = Modifier.padding(top = 4.dp),
+      modifier = Modifier
+        .fillMaxWidth()
+        .padding(top = 4.dp),
       verticalAlignment = Alignment.CenterVertically,
       horizontalArrangement = Arrangement.Center,
     ) {
       Text(
-        text = "Already have an account? ",
-        style = MaterialTheme.typography.bodyMedium.copy(color = NaturalOnSurfaceVariant),
-      )
-      Text(
-        text = "Log In",
+        text = "Already have an account?",
         style = MaterialTheme.typography.bodyMedium.copy(
-          color = NaturalPrimary,
-          fontWeight = FontWeight.Bold,
+          color = Color(0xFFBAC7A7),
+          fontSize = 14.sp,
         ),
+      )
+      Spacer(modifier = Modifier.width(12.dp))
+      Surface(
+        shape = RoundedCornerShape(percent = 50),
+        color = Color(0x332A381D),
+        border = BorderStroke(1.dp, Color(0xFF8FAF45).copy(alpha = 0.7f)),
+        shadowElevation = 1.dp,
         modifier = Modifier
           .clickable { onGoToLogin() }
-          .padding(4.dp),
-      )
+          .testTag("login_button"),
+      ) {
+        Text(
+          text = "LOG IN",
+          fontWeight = FontWeight.Bold,
+          fontSize = 13.sp,
+          color = Color(0xFFF1F4E8),
+          letterSpacing = 0.6.sp,
+          modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+        )
+      }
     }
 
     Spacer(modifier = Modifier.height(16.dp))
@@ -1252,8 +1437,8 @@ fun AuthWelcomeView(
       OutlinedButton(
         onClick = onLoginClick,
         shape = RoundedCornerShape(16.dp),
-        border = androidx.compose.foundation.BorderStroke(1.5.dp, NaturalPrimary),
-        colors = ButtonDefaults.outlinedButtonColors(containerColor = Color.White),
+        border = BorderStroke(1.5.dp, Color(0xFF8FAF45).copy(alpha = 0.7f)),
+        colors = ButtonDefaults.outlinedButtonColors(containerColor = Color(0x332A381D)),
         modifier = Modifier
           .fillMaxWidth()
           .height(56.dp)
@@ -1264,7 +1449,7 @@ fun AuthWelcomeView(
           fontWeight = FontWeight.Bold,
           letterSpacing = 1.sp,
           fontSize = 15.sp,
-          color = NaturalPrimary,
+          color = Color(0xFFF1F4E8),
         )
       }
     }
@@ -1324,17 +1509,20 @@ fun AuthNameStepView(
       OutlinedTextField(
         value = name,
         onValueChange = onNameChange,
-        label = { Text("Your Name") },
-        placeholder = { Text("e.g. Ali Khan") },
+        label = { Text("Your Name", color = Color(0xFFBAC7A7)) },
+        placeholder = { Text("e.g. Ali Khan", color = Color(0xFF8A9A7B)) },
         singleLine = true,
         keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Words),
         isError = errorMessage != null,
         shape = RoundedCornerShape(16.dp),
         colors = OutlinedTextFieldDefaults.colors(
-          focusedBorderColor = NaturalPrimary,
-          unfocusedBorderColor = NaturalCardBorder,
-          focusedContainerColor = Color.White,
-          unfocusedContainerColor = Color.White,
+          focusedBorderColor = Color(0xFFB0C878),
+          unfocusedBorderColor = Color(0x666B8349),
+          focusedContainerColor = Color(0xB31E2A15),
+          unfocusedContainerColor = Color(0xB31E2A15),
+          focusedTextColor = Color(0xFFF1F4E8),
+          unfocusedTextColor = Color(0xFFF1F4E8),
+          cursorColor = Color(0xFFB0C878),
         ),
         modifier = Modifier
           .fillMaxWidth()
@@ -1456,8 +1644,8 @@ fun AuthPhoneStepView(
         Box {
           Surface(
             shape = RoundedCornerShape(16.dp),
-            color = Color.White,
-            border = androidx.compose.foundation.BorderStroke(1.dp, NaturalCardBorder),
+            color = Color(0xB31E2A15),
+            border = BorderStroke(1.dp, Color(0x666B8349)),
             modifier = Modifier
               .height(56.dp)
               .clickable { showCountryPicker = true }
@@ -1472,20 +1660,21 @@ fun AuthPhoneStepView(
               Text(
                 selectedCountry.dialCode,
                 fontWeight = FontWeight.Bold,
-                color = NaturalPrimary,
+                color = Color(0xFFF1F4E8),
                 fontSize = 15.sp,
               )
-              Icon(Icons.Filled.ArrowDropDown, contentDescription = null, tint = NaturalPrimary)
+              Icon(Icons.Filled.ArrowDropDown, contentDescription = null, tint = Color(0xFFBAC7A7))
             }
           }
 
           DropdownMenu(
             expanded = showCountryPicker,
             onDismissRequest = { showCountryPicker = false },
+            modifier = Modifier.background(Color(0xFF1E2A15)),
           ) {
             SampleData.countries.forEach { country ->
               DropdownMenuItem(
-                text = { Text("${country.flag} ${country.name} (${country.dialCode})") },
+                text = { Text("${country.flag} ${country.name} (${country.dialCode})", color = Color(0xFFF1F4E8)) },
                 onClick = {
                   onCountrySelected(country)
                   showCountryPicker = false
@@ -1499,15 +1688,18 @@ fun AuthPhoneStepView(
         OutlinedTextField(
           value = phoneNumber,
           onValueChange = onPhoneChange,
-          placeholder = { Text("300 1234567") },
+          placeholder = { Text("300 1234567", color = Color(0xFF8A9A7B)) },
           singleLine = true,
           keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone),
           shape = RoundedCornerShape(16.dp),
           colors = OutlinedTextFieldDefaults.colors(
-            focusedBorderColor = NaturalPrimary,
-            unfocusedBorderColor = NaturalCardBorder,
-            focusedContainerColor = Color.White,
-            unfocusedContainerColor = Color.White,
+            focusedBorderColor = Color(0xFFB0C878),
+            unfocusedBorderColor = Color(0x666B8349),
+            focusedContainerColor = Color(0xB31E2A15),
+            unfocusedContainerColor = Color(0xB31E2A15),
+            focusedTextColor = Color(0xFFF1F4E8),
+            unfocusedTextColor = Color(0xFFF1F4E8),
+            cursorColor = Color(0xFFB0C878),
           ),
           modifier = Modifier
             .weight(1f)
@@ -1517,9 +1709,10 @@ fun AuthPhoneStepView(
       }
 
       if (errorMessage != null) {
-        Card(
-          shape = RoundedCornerShape(12.dp),
-          colors = CardDefaults.cardColors(containerColor = Color(0xFFFDE8E8)),
+        Surface(
+          shape = RoundedCornerShape(14.dp),
+          color = Color(0x403A1818),
+          border = BorderStroke(1.dp, Color(0xFFE57373).copy(alpha = 0.6f)),
           modifier = Modifier.fillMaxWidth(),
         ) {
           Column(
@@ -1530,10 +1723,10 @@ fun AuthPhoneStepView(
               verticalAlignment = Alignment.CenterVertically,
               horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-              Icon(Icons.Filled.Warning, contentDescription = null, tint = Color(0xFFBA1A1A), modifier = Modifier.size(18.dp))
+              Icon(Icons.Filled.Warning, contentDescription = null, tint = Color(0xFFFFB4AB), modifier = Modifier.size(18.dp))
               Text(
                 text = errorMessage,
-                color = Color(0xFFBA1A1A),
+                color = Color(0xFFFFB4AB),
                 style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.Medium),
                 modifier = Modifier.weight(1f),
               )
@@ -1546,7 +1739,7 @@ fun AuthPhoneStepView(
               ) {
                 Text(
                   text = "Configure Server URL",
-                  style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold, color = NaturalPrimary),
+                  style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold, color = Color(0xFFDFE6C8)),
                 )
               }
             }
@@ -1558,8 +1751,14 @@ fun AuthPhoneStepView(
     Button(
       onClick = onContinue,
       enabled = !isProcessing && phoneNumber.trim().length >= 7,
-      shape = RoundedCornerShape(16.dp),
-      colors = ButtonDefaults.buttonColors(containerColor = NaturalPrimary),
+      shape = RoundedCornerShape(percent = 50),
+      colors = ButtonDefaults.buttonColors(
+        containerColor = Color(0xFF384A22),
+        contentColor = Color(0xFFF7F9EE),
+        disabledContainerColor = Color(0xFF243018).copy(alpha = 0.6f),
+        disabledContentColor = Color(0xFFBAC7A7).copy(alpha = 0.6f),
+      ),
+      border = BorderStroke(1.dp, Color(0xFF8FAF45).copy(alpha = 0.5f)),
       modifier = Modifier
         .fillMaxWidth()
         .height(54.dp)
@@ -1701,10 +1900,13 @@ fun AuthOtpStepView(
           fontWeight = FontWeight.Bold,
         ),
         colors = OutlinedTextFieldDefaults.colors(
-          focusedBorderColor = NaturalPrimary,
-          unfocusedBorderColor = NaturalCardBorder,
-          focusedContainerColor = Color.White,
-          unfocusedContainerColor = Color.White,
+          focusedBorderColor = Color(0xFFB0C878),
+          unfocusedBorderColor = Color(0x666B8349),
+          focusedContainerColor = Color(0xB31E2A15),
+          unfocusedContainerColor = Color(0xB31E2A15),
+          focusedTextColor = Color(0xFFF1F4E8),
+          unfocusedTextColor = Color(0xFFF1F4E8),
+          cursorColor = Color(0xFFB0C878),
         ),
         modifier = Modifier
           .fillMaxWidth()
@@ -1712,9 +1914,10 @@ fun AuthOtpStepView(
       )
 
       if (errorMessage != null) {
-        Card(
-          shape = RoundedCornerShape(12.dp),
-          colors = CardDefaults.cardColors(containerColor = Color(0xFFFDE8E8)),
+        Surface(
+          shape = RoundedCornerShape(14.dp),
+          color = Color(0x403A1818),
+          border = BorderStroke(1.dp, Color(0xFFE57373).copy(alpha = 0.6f)),
           modifier = Modifier.fillMaxWidth(),
         ) {
           Row(
@@ -1722,10 +1925,10 @@ fun AuthOtpStepView(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(8.dp),
           ) {
-            Icon(Icons.Filled.Warning, contentDescription = null, tint = Color(0xFFBA1A1A), modifier = Modifier.size(18.dp))
+            Icon(Icons.Filled.Warning, contentDescription = null, tint = Color(0xFFFFB4AB), modifier = Modifier.size(18.dp))
             Text(
               text = errorMessage,
-              color = Color(0xFFBA1A1A),
+              color = Color(0xFFFFB4AB),
               style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.Bold),
             )
           }

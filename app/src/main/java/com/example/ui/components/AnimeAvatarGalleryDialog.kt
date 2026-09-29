@@ -105,9 +105,9 @@ fun AnimeAvatarGalleryDialog(
     Surface(
       modifier = modifier
         .fillMaxSize()
-        .background(Color(0xFFFBFBFA))
+        .background(com.example.ui.theme.DarkOliveBackground)
         .testTag("anime_avatar_gallery_dialog"),
-      color = Color(0xFFFBFBFA),
+      color = com.example.ui.theme.DarkOliveBackground,
     ) {
       Box(modifier = Modifier.fillMaxSize()) {
         Column(

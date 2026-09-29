@@ -27,6 +27,9 @@ interface BackendOtpApiService {
   @POST("auth/otp/verify")
   suspend fun verifyOtpLegacy(@Body request: VerifyOtpRequest): Response<VerifyOtpResponse>
 
+  @POST("auth/register")
+  suspend fun registerUser(@Body request: RegisterUserRequest): Response<RegisterUserResponse>
+
   @POST("auth/session/validate")
   suspend fun validateSession(@Body request: ValidateSessionRequest): Response<ValidateSessionResponse>
 
@@ -90,4 +93,63 @@ interface BackendOtpApiService {
   suspend fun sendOffline(
     @Header("Authorization") authorization: String,
   ): Response<Unit>
+
+  // --- Real Friend Discovery & Friend Requests API ---
+
+  @GET("users/registered")
+  suspend fun getRegisteredUsers(
+    @Header("Authorization") authorization: String? = null,
+  ): Response<RegisteredUsersResponse>
+
+  @GET("users/by-phone")
+  suspend fun getUserByPhone(
+    @Query("phone") phone: String,
+    @Header("Authorization") authorization: String? = null,
+  ): Response<UserByPhoneResponse>
+
+  @POST("users/match-contacts")
+  suspend fun matchContacts(
+    @Header("Authorization") authorization: String? = null,
+    @Body request: MatchContactsRequest,
+  ): Response<MatchContactsResponse>
+
+  @GET("friends")
+  suspend fun getFriends(
+    @Header("Authorization") authorization: String,
+  ): Response<FriendsListResponse>
+
+  @GET("friends/requests")
+  suspend fun getFriendRequests(
+    @Header("Authorization") authorization: String,
+  ): Response<FriendRequestsResponse>
+
+  @POST("friends/request")
+  suspend fun sendFriendRequest(
+    @Header("Authorization") authorization: String,
+    @Body request: FriendActionRequest,
+  ): Response<FriendActionResponse>
+
+  @POST("friends/cancel-request")
+  suspend fun cancelSentFriendRequest(
+    @Header("Authorization") authorization: String,
+    @Body request: FriendActionRequest,
+  ): Response<FriendActionResponse>
+
+  @POST("friends/accept")
+  suspend fun acceptFriendRequest(
+    @Header("Authorization") authorization: String,
+    @Body request: FriendActionRequest,
+  ): Response<FriendActionResponse>
+
+  @POST("friends/decline")
+  suspend fun declineFriendRequest(
+    @Header("Authorization") authorization: String,
+    @Body request: FriendActionRequest,
+  ): Response<FriendActionResponse>
+
+  @DELETE("friends/{friendId}")
+  suspend fun removeFriend(
+    @Header("Authorization") authorization: String,
+    @Path("friendId") friendId: String,
+  ): Response<FriendActionResponse>
 }

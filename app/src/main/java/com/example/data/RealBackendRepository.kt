@@ -142,6 +142,9 @@ object RealBackendRepository {
     if (digits.startsWith("92") && digits.length >= 11) {
       return "+$digits"
     }
+    if (digits.startsWith("3") && digits.length == 10) {
+      return "+92$digits"
+    }
     if (digits.startsWith("1") && digits.length == 11) {
       return "+$digits"
     }
@@ -589,12 +592,33 @@ object RealBackendRepository {
   suspend fun searchRegisteredUsers(query: String, sessionToken: String?): List<User> {
     val clean = query.trim().lowercase().removePrefix("@")
     val digits = query.filter { it.isDigit() }
-    return _registeredAccounts.value.values.filter { user ->
+
+    val localMatches = _registeredAccounts.value.values.filter { user ->
       val userDigits = user.phone.filter { it.isDigit() }
       user.name.lowercase().contains(clean) ||
         user.username.lowercase().removePrefix("@").contains(clean) ||
         (digits.length >= 5 && (userDigits.contains(digits) || digits.contains(userDigits)))
     }
+
+    if (!sessionToken.isNullOrBlank()) {
+      try {
+        val remoteMatches = ExternalSmsAuthRepository.searchUsers(sessionToken, query)
+        if (remoteMatches.isNotEmpty()) {
+          _registeredAccounts.update { current ->
+            val updated = current.toMutableMap()
+            for (u in remoteMatches) {
+              updated[u.id] = u
+            }
+            updated
+          }
+          return (localMatches + remoteMatches).distinctBy { it.id }
+        }
+      } catch (e: Exception) {
+        Log.w("RealBackendRepository", "Failed remote user search: ${e.message}")
+      }
+    }
+
+    return localMatches
   }
 
   // Legacy/local update user profile details
@@ -825,6 +849,85 @@ object RealBackendRepository {
   }
 
   /**
+   * Search registered user by phone with local cache + authoritative backend fallback.
+   */
+  suspend fun searchByPhoneSuspend(currentUserId: String, inputPhone: String, sessionToken: String? = null): User? {
+    val local = searchByPhone(currentUserId, inputPhone)
+    if (local != null) return local
+
+    try {
+      val remoteResult = ExternalSmsAuthRepository.searchUserByPhone(sessionToken, inputPhone)
+      if (remoteResult.isSuccess && remoteResult.getOrNull() != null) {
+        val remoteUser = remoteResult.getOrNull()!!
+        if (remoteUser.id != currentUserId) {
+          _registeredAccounts.update { it + (remoteUser.id to remoteUser) }
+          Log.i("OLIVE_NETWORK", "[FRIEND_SEARCH_SUCCESS] Remote user found: ${remoteUser.name} (${remoteUser.id})")
+          return remoteUser
+        }
+      }
+    } catch (e: Exception) {
+      Log.w("OLIVE_NETWORK", "Remote search by phone failed: ${e.message}")
+    }
+    return null
+  }
+
+  /**
+   * Authoritative sync of all registered accounts from backend to populate discovery.
+   */
+  suspend fun syncRegisteredAccounts(sessionToken: String? = null): List<User> {
+    try {
+      val result = ExternalSmsAuthRepository.getRegisteredUsers(sessionToken)
+      if (result.isSuccess) {
+        val users = result.getOrDefault(emptyList())
+        if (users.isNotEmpty()) {
+          _registeredAccounts.update { current ->
+            val map = current.toMutableMap()
+            for (u in users) {
+              map[u.id] = u
+            }
+            map
+          }
+          Log.i("OLIVE_NETWORK", "Synced ${users.size} registered accounts from backend.")
+        }
+        return users
+      }
+    } catch (e: Exception) {
+      Log.w("OLIVE_NETWORK", "Failed to sync registered accounts from backend: ${e.message}")
+    }
+    return _registeredAccounts.value.values.toList()
+  }
+
+  /**
+   * Authoritative sync of friends and friend requests from backend.
+   */
+  suspend fun syncFriendsAndRequests(sessionToken: String?, currentUserId: String) {
+    if (sessionToken.isNullOrBlank() || currentUserId.isBlank()) return
+    try {
+      val friendsResult = ExternalSmsAuthRepository.getFriends(sessionToken)
+      if (friendsResult.isSuccess) {
+        val friends = friendsResult.getOrDefault(emptyList())
+        for (f in friends) {
+          _registeredAccounts.update { it + (f.id to f) }
+          val pair = if (currentUserId < f.id) Pair(currentUserId, f.id) else Pair(f.id, currentUserId)
+          _friendships.update { it + (pair to RelationshipLevel.FRIEND) }
+        }
+      }
+
+      val requestsResult = ExternalSmsAuthRepository.getFriendRequests(sessionToken)
+      if (requestsResult.isSuccess) {
+        val (incoming, sent) = requestsResult.getOrDefault(Pair(emptyList(), emptyList()))
+        for (u in incoming + sent) {
+          _registeredAccounts.update { it + (u.id to u) }
+        }
+        val incomingIds = incoming.map { it.id }.toSet()
+        _friendRequests.update { it + (currentUserId to incomingIds) }
+      }
+    } catch (e: Exception) {
+      Log.w("OLIVE_NETWORK", "Failed to sync friends/requests: ${e.message}")
+    }
+  }
+
+  /**
    * Directly establishes real mutual friendship between two registered users.
    */
   fun addFriendDirect(currentUserId: String, targetUserId: String): Pair<Boolean, String> {
@@ -888,7 +991,7 @@ object RealBackendRepository {
   }
 
   // Send friend request
-  fun sendFriendRequest(fromUserId: String, toUserId: String): Pair<Boolean, String> {
+  fun sendFriendRequest(fromUserId: String, toUserId: String, sessionToken: String? = null): Pair<Boolean, String> {
     if (fromUserId == toUserId) {
       return Pair(false, "You cannot send a friend request to yourself.")
     }
@@ -919,7 +1022,7 @@ object RealBackendRepository {
     // If reverse request already exists, auto-accept!
     val senderRequests = _friendRequests.value[fromUserId] ?: emptySet()
     if (senderRequests.contains(toUserId)) {
-      acceptFriendRequest(fromUserId, toUserId)
+      acceptFriendRequest(fromUserId, toUserId, sessionToken)
       return Pair(true, "Accepted pending request from ${target.name}! You are now friends. 🌿")
     }
 
@@ -932,11 +1035,18 @@ object RealBackendRepository {
       val existing = map[toUserId] ?: emptySet()
       map + (toUserId to (existing + fromUserId))
     }
+
+    if (!sessionToken.isNullOrBlank()) {
+      CoroutineScope(Dispatchers.IO).launch {
+        ExternalSmsAuthRepository.sendFriendRequest(sessionToken, toUserId)
+      }
+    }
+
     return Pair(true, "Friend request sent to ${target.name}!")
   }
 
   // Cancel outgoing friend request
-  fun cancelSentFriendRequest(senderUserId: String, recipientUserId: String): Pair<Boolean, String> {
+  fun cancelSentFriendRequest(senderUserId: String, recipientUserId: String, sessionToken: String? = null): Pair<Boolean, String> {
     val existing = _friendRequests.value[recipientUserId] ?: emptySet()
     if (!existing.contains(senderUserId)) {
       return Pair(false, "No pending request found.")
@@ -945,11 +1055,18 @@ object RealBackendRepository {
       val set = map[recipientUserId] ?: emptySet()
       map + (recipientUserId to (set - senderUserId))
     }
+
+    if (!sessionToken.isNullOrBlank()) {
+      CoroutineScope(Dispatchers.IO).launch {
+        ExternalSmsAuthRepository.cancelSentFriendRequest(sessionToken, recipientUserId)
+      }
+    }
+
     return Pair(true, "Friend request cancelled.")
   }
 
   // Accept friend request
-  fun acceptFriendRequest(recipientUserId: String, senderUserId: String) {
+  fun acceptFriendRequest(recipientUserId: String, senderUserId: String, sessionToken: String? = null) {
     _friendRequests.update { map ->
       val existing = map[recipientUserId] ?: emptySet()
       map + (recipientUserId to (existing - senderUserId))
@@ -962,21 +1079,39 @@ object RealBackendRepository {
     }
 
     _friendships.update { it + (pair to RelationshipLevel.FRIEND) }
+
+    if (!sessionToken.isNullOrBlank()) {
+      CoroutineScope(Dispatchers.IO).launch {
+        ExternalSmsAuthRepository.acceptFriendRequest(sessionToken, senderUserId)
+      }
+    }
   }
 
   // Decline friend request
-  fun declineFriendRequest(recipientUserId: String, senderUserId: String) {
+  fun declineFriendRequest(recipientUserId: String, senderUserId: String, sessionToken: String? = null) {
     _friendRequests.update { map ->
       val existing = map[recipientUserId] ?: emptySet()
       map + (recipientUserId to (existing - senderUserId))
     }
+
+    if (!sessionToken.isNullOrBlank()) {
+      CoroutineScope(Dispatchers.IO).launch {
+        ExternalSmsAuthRepository.declineFriendRequest(sessionToken, senderUserId)
+      }
+    }
   }
 
   // Remove friend
-  fun removeFriend(userIdA: String, userIdB: String) {
+  fun removeFriend(userIdA: String, userIdB: String, sessionToken: String? = null) {
     val pair1 = Pair(userIdA, userIdB)
     val pair2 = Pair(userIdB, userIdA)
     _friendships.update { it - pair1 - pair2 }
+
+    if (!sessionToken.isNullOrBlank()) {
+      CoroutineScope(Dispatchers.IO).launch {
+        ExternalSmsAuthRepository.removeFriend(sessionToken, userIdB)
+      }
+    }
   }
 
   // Block user

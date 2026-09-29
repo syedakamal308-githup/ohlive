@@ -171,6 +171,21 @@ class OliveViewModel : ViewModel() {
         activeGameType = null,
       )
     }
+    if (tab == OliveTab.FRIENDS) {
+      syncRegisteredUsers()
+    }
+  }
+
+  fun syncRegisteredUsers() {
+    viewModelScope.launch {
+      val token = getSessionToken()
+      RealBackendRepository.syncRegisteredAccounts(token)
+      val currentUserId = _uiState.value.currentUser.id
+      if (currentUserId.isNotBlank()) {
+        RealBackendRepository.syncFriendsAndRequests(token, currentUserId)
+        refreshUserData(currentUserId)
+      }
+    }
   }
 
   private var sessionManager: SessionManager? = null
@@ -206,6 +221,7 @@ class OliveViewModel : ViewModel() {
             )
           }
           refreshUserData(storedUser.id)
+          syncRegisteredUsers()
           return@launch
         }
       }
@@ -236,6 +252,7 @@ class OliveViewModel : ViewModel() {
       )
     }
     refreshUserData(user.id)
+    syncRegisteredUsers()
   }
 
   fun deleteAccount() {
@@ -520,10 +537,18 @@ class OliveViewModel : ViewModel() {
    */
   fun searchUserByPhone(inputPhone: String) {
     val currentUserId = _uiState.value.currentUser.id
+    val token = getSessionToken()
     viewModelScope.launch {
-      var result = RealBackendRepository.searchByPhone(currentUserId, inputPhone)
+      var result = RealBackendRepository.searchByPhoneSuspend(currentUserId, inputPhone, token)
       if (result == null) {
-        val firestoreUser = FirebaseBackendService.getUserByPhone(inputPhone)
+        val clean = RealBackendRepository.normalizePhone(inputPhone)
+        if (clean != inputPhone) {
+          result = RealBackendRepository.searchByPhoneSuspend(currentUserId, clean, token)
+        }
+      }
+      if (result == null) {
+        val clean = RealBackendRepository.normalizePhone(inputPhone)
+        val firestoreUser = FirebaseBackendService.getUserByPhone(clean)
         if (firestoreUser != null && firestoreUser.id != currentUserId) {
           RealBackendRepository.registerAccount(firestoreUser)
           result = firestoreUser
@@ -541,7 +566,8 @@ class OliveViewModel : ViewModel() {
 
   fun sendFriendRequestFromSearch(targetUser: User) {
     val currentUserId = _uiState.value.currentUser.id
-    val (success, message) = RealBackendRepository.sendFriendRequest(currentUserId, targetUser.id)
+    val token = getSessionToken()
+    val (success, message) = RealBackendRepository.sendFriendRequest(currentUserId, targetUser.id, token)
     _uiState.update {
       it.copy(
         isPhoneSearchOpen = false,
@@ -690,6 +716,7 @@ class OliveViewModel : ViewModel() {
   fun sendFriendRequestToUser(targetUser: User, context: Context? = null) {
     val currentUserId = _uiState.value.currentUser.id
     if (currentUserId.isBlank()) return
+    val token = getSessionToken()
 
     // Optimistic UI update so button immediately shows "Request Sent"
     _uiState.update { state ->
@@ -702,70 +729,52 @@ class OliveViewModel : ViewModel() {
     }
 
     viewModelScope.launch {
-      // Send via real Firestore & RealBackendRepository
-      RealBackendRepository.sendFriendRequest(currentUserId, targetUser.id)
-      val result = FirebaseBackendService.sendFriendRequest(currentUserId, targetUser.id)
-      result.fold(
-        onSuccess = {
-          _uiState.update { it.copy(snackbarMessage = "Friend request sent to ${targetUser.name}! 🌿") }
-          if (context != null) {
-            discoverContacts(context)
-          } else {
-            refreshUserData(currentUserId)
-          }
-        },
-        onFailure = { error ->
-          _uiState.update { it.copy(snackbarMessage = "Failed to send request: ${error.localizedMessage}") }
-        }
-      )
+      // Send via real Firestore & RealBackendRepository with backend sync
+      val (success, msg) = RealBackendRepository.sendFriendRequest(currentUserId, targetUser.id, token)
+      FirebaseBackendService.sendFriendRequest(currentUserId, targetUser.id)
+      _uiState.update { it.copy(snackbarMessage = msg) }
+      if (context != null) {
+        discoverContacts(context)
+      } else {
+        refreshUserData(currentUserId)
+      }
     }
   }
 
   fun acceptFriendRequest(user: User, context: Context? = null) {
     val currentUserId = _uiState.value.currentUser.id
+    val token = getSessionToken()
     viewModelScope.launch {
-      val result = FirebaseBackendService.acceptFriendRequest(currentUserId, user.id)
-      result.fold(
-        onSuccess = {
-          RealBackendRepository.acceptFriendRequest(currentUserId, user.id)
-          _uiState.update { it.copy(snackbarMessage = "Added ${user.name} as a friend! 🎉") }
-          if (context != null) {
-            discoverContacts(context)
-          } else {
-            refreshUserData(currentUserId)
-          }
-        },
-        onFailure = { error ->
-          _uiState.update { it.copy(snackbarMessage = "Failed to accept request: ${error.localizedMessage}") }
-        }
-      )
+      RealBackendRepository.acceptFriendRequest(currentUserId, user.id, token)
+      FirebaseBackendService.acceptFriendRequest(currentUserId, user.id)
+      _uiState.update { it.copy(snackbarMessage = "Added ${user.name} as a friend! 🎉") }
+      if (context != null) {
+        discoverContacts(context)
+      } else {
+        refreshUserData(currentUserId)
+      }
     }
   }
 
   fun rejectFriendRequest(user: User, context: Context? = null) {
     val currentUserId = _uiState.value.currentUser.id
+    val token = getSessionToken()
     viewModelScope.launch {
-      val result = FirebaseBackendService.declineFriendRequest(currentUserId, user.id)
-      result.fold(
-        onSuccess = {
-          RealBackendRepository.declineFriendRequest(currentUserId, user.id)
-          _uiState.update { it.copy(snackbarMessage = "Declined friend request") }
-          if (context != null) {
-            discoverContacts(context)
-          } else {
-            refreshUserData(currentUserId)
-          }
-        },
-        onFailure = { error ->
-          _uiState.update { it.copy(snackbarMessage = "Failed to decline request: ${error.localizedMessage}") }
-        }
-      )
+      RealBackendRepository.declineFriendRequest(currentUserId, user.id, token)
+      FirebaseBackendService.declineFriendRequest(currentUserId, user.id)
+      _uiState.update { it.copy(snackbarMessage = "Declined friend request") }
+      if (context != null) {
+        discoverContacts(context)
+      } else {
+        refreshUserData(currentUserId)
+      }
     }
   }
 
   fun cancelSentFriendRequest(user: User, context: Context? = null) {
     val currentUserId = _uiState.value.currentUser.id
-    val (success, message) = RealBackendRepository.cancelSentFriendRequest(currentUserId, user.id)
+    val token = getSessionToken()
+    val (success, message) = RealBackendRepository.cancelSentFriendRequest(currentUserId, user.id, token)
     _uiState.update { it.copy(snackbarMessage = message) }
     viewModelScope.launch {
       FirebaseBackendService.cancelSentFriendRequest(currentUserId, user.id)
@@ -779,23 +788,21 @@ class OliveViewModel : ViewModel() {
 
   fun removeFriend(user: User, context: Context? = null) {
     val currentUserId = _uiState.value.currentUser.id
+    val token = getSessionToken()
     viewModelScope.launch {
-      val result = FirebaseBackendService.removeFriend(currentUserId, user.id)
-      result.fold(
-        onSuccess = {
-          RealBackendRepository.removeFriend(currentUserId, user.id)
-          _uiState.update { it.copy(snackbarMessage = "Removed ${user.name} from friends") }
-          if (context != null) {
-            discoverContacts(context)
-          } else {
-            refreshUserData(currentUserId)
-          }
-        },
-        onFailure = { error ->
-          _uiState.update { it.copy(snackbarMessage = "Failed to remove friend: ${error.localizedMessage}") }
-        }
-      )
+      RealBackendRepository.removeFriend(currentUserId, user.id, token)
+      FirebaseBackendService.removeFriend(currentUserId, user.id)
+      _uiState.update { it.copy(snackbarMessage = "Removed ${user.name} from friends") }
+      if (context != null) {
+        discoverContacts(context)
+      } else {
+        refreshUserData(currentUserId)
+      }
     }
+  }
+
+  fun openGeneralInvite(context: Context) {
+    ContactsManager.openGeneralInviteShare(context)
   }
 
   fun updateRelationshipLevel(user: User, level: RelationshipLevel) {

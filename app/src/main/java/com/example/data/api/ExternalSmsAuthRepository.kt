@@ -384,6 +384,58 @@ object ExternalSmsAuthRepository {
     }
   }
 
+  /**
+   * Registers a real user permanently in the shared backend database (PRD Section 1).
+   * Normalizes phone number, stores user record, and retrieves active session token.
+   */
+  suspend fun registerUserDirect(
+    userId: String,
+    name: String,
+    phone: String,
+    avatarUrl: String,
+    username: String,
+    country: String = "Pakistan",
+    bio: String = "Hey there! I am using OLIVE.",
+  ): Result<Pair<User, String>> = withContext(Dispatchers.IO) {
+    try {
+      ensureCurrentBaseUrl()
+      val normalized = com.example.data.RealBackendRepository.normalizePhone(phone)
+      val req = RegisterUserRequest(
+        userId = userId,
+        name = name,
+        displayName = name,
+        phoneNumber = phone,
+        phoneNumberNormalized = normalized,
+        profilePicture = avatarUrl,
+        avatarUrl = avatarUrl,
+        username = username,
+        country = country,
+        bio = bio,
+      )
+      val response = apiService.registerUser(req)
+      if (response.isSuccessful && response.body() != null && response.body()!!.success) {
+        val body = response.body()!!
+        val user = body.user?.toUser() ?: User(
+          id = body.userId ?: userId,
+          name = name,
+          username = username,
+          phone = normalized,
+          avatarUrl = avatarUrl,
+          isOnline = true,
+          status = "Available to chat",
+        )
+        val token = body.sessionToken ?: "olive_session_${user.id}_${System.currentTimeMillis()}"
+        Result.success(Pair(user, token))
+      } else {
+        val err = response.body()?.error ?: response.errorBody()?.string() ?: "Registration failed."
+        Result.failure(Exception(err))
+      }
+    } catch (e: Exception) {
+      Log.e(TAG, "Backend registerUserDirect error", e)
+      Result.failure(e)
+    }
+  }
+
   // =========================================================================
   // --- USER PROFILE & USER DATABASE CLIENT METHODS (PRD PART 2) ---
   // =========================================================================
@@ -592,6 +644,205 @@ object ExternalSmsAuthRepository {
       apiService.sendOffline("Bearer $sessionToken")
     } catch (e: Exception) {
       // Offline notice - ignore blip
+    }
+  }
+
+  // =========================================================================
+  // --- REAL FRIEND DISCOVERY & MANAGEMENT CLIENT METHODS ---
+  // =========================================================================
+
+  /**
+   * Retrieves all registered OLIVE users from the backend
+   */
+  suspend fun getRegisteredUsers(sessionToken: String?): Result<List<User>> = withContext(Dispatchers.IO) {
+    try {
+      ensureCurrentBaseUrl()
+      val authHeader = sessionToken?.let { "Bearer $it" }
+      val response = apiService.getRegisteredUsers(authHeader)
+      if (response.isSuccessful && response.body()?.users != null) {
+        val users = response.body()!!.users.map { it.toUser() }
+        Result.success(users)
+      } else {
+        Result.success(emptyList())
+      }
+    } catch (e: Exception) {
+      Log.w(TAG, "Error fetching registered users from backend: ${e.message}")
+      Result.failure(e)
+    }
+  }
+
+  /**
+   * Searches a registered user by phone number on the backend
+   */
+  suspend fun searchUserByPhone(sessionToken: String?, phone: String): Result<User?> = withContext(Dispatchers.IO) {
+    try {
+      ensureCurrentBaseUrl()
+      val authHeader = sessionToken?.let { "Bearer $it" }
+      val response = apiService.getUserByPhone(phone, authHeader)
+      if (response.isSuccessful) {
+        val user = response.body()?.user?.toUser()
+        Result.success(user)
+      } else if (response.code() == 404) {
+        Result.success(null)
+      } else {
+        Result.failure(Exception(response.message()))
+      }
+    } catch (e: Exception) {
+      Log.w(TAG, "Error searching user by phone on backend: ${e.message}")
+      Result.failure(e)
+    }
+  }
+
+  /**
+   * Matches contact phone numbers with registered users on the backend
+   */
+  suspend fun matchContacts(
+    sessionToken: String?,
+    phoneNumbers: List<String>,
+  ): Result<Pair<List<User>, List<String>>> = withContext(Dispatchers.IO) {
+    try {
+      ensureCurrentBaseUrl()
+      val authHeader = sessionToken?.let { "Bearer $it" }
+      val response = apiService.matchContacts(authHeader, MatchContactsRequest(phoneNumbers))
+      if (response.isSuccessful && response.body() != null) {
+        val body = response.body()!!
+        val matched = body.matchedUsers.map { it.toUser() }
+        val unregistered = body.unregisteredNumbers
+        Result.success(Pair(matched, unregistered))
+      } else {
+        Result.failure(Exception(response.message()))
+      }
+    } catch (e: Exception) {
+      Log.w(TAG, "Error matching contacts on backend: ${e.message}")
+      Result.failure(e)
+    }
+  }
+
+  /**
+   * Retrieves friends for authenticated user from backend
+   */
+  suspend fun getFriends(sessionToken: String): Result<List<User>> = withContext(Dispatchers.IO) {
+    try {
+      ensureCurrentBaseUrl()
+      val response = apiService.getFriends("Bearer $sessionToken")
+      if (response.isSuccessful && response.body()?.friends != null) {
+        Result.success(response.body()!!.friends.map { it.toUser() })
+      } else {
+        Result.success(emptyList())
+      }
+    } catch (e: Exception) {
+      Log.w(TAG, "Error fetching friends from backend: ${e.message}")
+      Result.failure(e)
+    }
+  }
+
+  /**
+   * Retrieves friend requests (incoming and sent) from backend
+   */
+  suspend fun getFriendRequests(sessionToken: String): Result<Pair<List<User>, List<User>>> = withContext(Dispatchers.IO) {
+    try {
+      ensureCurrentBaseUrl()
+      val response = apiService.getFriendRequests("Bearer $sessionToken")
+      if (response.isSuccessful && response.body() != null) {
+        val incoming = response.body()!!.incoming.map { it.toUser() }
+        val sent = response.body()!!.sent.map { it.toUser() }
+        Result.success(Pair(incoming, sent))
+      } else {
+        Result.success(Pair(emptyList(), emptyList()))
+      }
+    } catch (e: Exception) {
+      Log.w(TAG, "Error fetching friend requests: ${e.message}")
+      Result.failure(e)
+    }
+  }
+
+  /**
+   * Sends friend request to target user via backend
+   */
+  suspend fun sendFriendRequest(sessionToken: String, targetUserId: String): Result<FriendActionResponse> = withContext(Dispatchers.IO) {
+    try {
+      ensureCurrentBaseUrl()
+      val response = apiService.sendFriendRequest("Bearer $sessionToken", FriendActionRequest(targetUserId = targetUserId))
+      if (response.isSuccessful && response.body() != null) {
+        Result.success(response.body()!!)
+      } else {
+        Result.failure(Exception(response.message()))
+      }
+    } catch (e: Exception) {
+      Log.w(TAG, "Error sending friend request: ${e.message}")
+      Result.failure(e)
+    }
+  }
+
+  /**
+   * Cancels sent friend request
+   */
+  suspend fun cancelSentFriendRequest(sessionToken: String, targetUserId: String): Result<FriendActionResponse> = withContext(Dispatchers.IO) {
+    try {
+      ensureCurrentBaseUrl()
+      val response = apiService.cancelSentFriendRequest("Bearer $sessionToken", FriendActionRequest(targetUserId = targetUserId))
+      if (response.isSuccessful && response.body() != null) {
+        Result.success(response.body()!!)
+      } else {
+        Result.failure(Exception(response.message()))
+      }
+    } catch (e: Exception) {
+      Log.w(TAG, "Error cancelling friend request: ${e.message}")
+      Result.failure(e)
+    }
+  }
+
+  /**
+   * Accepts incoming friend request
+   */
+  suspend fun acceptFriendRequest(sessionToken: String, requesterId: String): Result<FriendActionResponse> = withContext(Dispatchers.IO) {
+    try {
+      ensureCurrentBaseUrl()
+      val response = apiService.acceptFriendRequest("Bearer $sessionToken", FriendActionRequest(requesterId = requesterId))
+      if (response.isSuccessful && response.body() != null) {
+        Result.success(response.body()!!)
+      } else {
+        Result.failure(Exception(response.message()))
+      }
+    } catch (e: Exception) {
+      Log.w(TAG, "Error accepting friend request: ${e.message}")
+      Result.failure(e)
+    }
+  }
+
+  /**
+   * Declines incoming friend request
+   */
+  suspend fun declineFriendRequest(sessionToken: String, requesterId: String): Result<FriendActionResponse> = withContext(Dispatchers.IO) {
+    try {
+      ensureCurrentBaseUrl()
+      val response = apiService.declineFriendRequest("Bearer $sessionToken", FriendActionRequest(requesterId = requesterId))
+      if (response.isSuccessful && response.body() != null) {
+        Result.success(response.body()!!)
+      } else {
+        Result.failure(Exception(response.message()))
+      }
+    } catch (e: Exception) {
+      Log.w(TAG, "Error declining friend request: ${e.message}")
+      Result.failure(e)
+    }
+  }
+
+  /**
+   * Removes friend
+   */
+  suspend fun removeFriend(sessionToken: String, friendId: String): Result<FriendActionResponse> = withContext(Dispatchers.IO) {
+    try {
+      ensureCurrentBaseUrl()
+      val response = apiService.removeFriend("Bearer $sessionToken", friendId)
+      if (response.isSuccessful && response.body() != null) {
+        Result.success(response.body()!!)
+      } else {
+        Result.failure(Exception(response.message()))
+      }
+    } catch (e: Exception) {
+      Log.w(TAG, "Error removing friend: ${e.message}")
+      Result.failure(e)
     }
   }
 }
