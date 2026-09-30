@@ -41,8 +41,18 @@ const activeSessions = new Map();   // sessionToken -> { phoneNumber, userId, cr
 const usersMap = new Map();         // userId -> UserRecord
 const usernameIndex = new Map();    // lowercaseUsername -> userId
 const phoneIndex = new Map();       // normalizedPhone -> userId
+const friendCodeIndex = new Map();  // friendCode uppercase -> userId
 const friendsMap = new Map();       // userId -> Set<friendUserId>
 const friendRequestsMap = new Map();// recipientId -> Set<senderUserId>
+
+function generateFriendCode() {
+  const chars = '23456789ABCDEFGHJKLMNPQRSTUVWXYZ';
+  let code = 'OLV-';
+  for (let i = 0; i < 6; i++) {
+    code += chars.charAt(Math.floor(Math.random() * chars.length));
+  }
+  return code;
+}
 
 /**
  * Normalizes phone numbers for consistent matching
@@ -172,8 +182,13 @@ function loadUsersFromDisk() {
                 phoneIndex.set(norm, user.userId);
               }
             }
+            if (!user.friendCode) {
+              user.friendCode = generateFriendCode();
+            }
+            friendCodeIndex.set(user.friendCode.toUpperCase(), user.userId);
           }
         });
+        saveUsersToDisk();
         console.log(`[Database] Loaded ${usersMap.size} user records from persistent storage.`);
       }
     }
@@ -432,6 +447,8 @@ app.post(['/api/auth/register', '/api/users/register'], (req, res) => {
     const baseHandle = rawUsername ? rawUsername : `@${rawName.toLowerCase().replace(/\s+/g, '_').replace(/[^a-z0-9_]/g, '')}`;
     const formattedUsername = formatUsername(baseHandle || '@user');
 
+    const friendCode = existingUser?.friendCode || generateFriendCode();
+
     const userRecord = {
       userId: userId,
       name: rawName,
@@ -450,6 +467,7 @@ app.post(['/api/auth/register', '/api/users/register'], (req, res) => {
       createdAt: existingUser?.createdAt || now,
       updatedAt: now,
       relationshipStatus: 'Add Friend',
+      friendCode: friendCode,
     };
 
     // Update indexes and map
@@ -459,6 +477,7 @@ app.post(['/api/auth/register', '/api/users/register'], (req, res) => {
     usersMap.set(userId, userRecord);
     usernameIndex.set(formattedUsername.toLowerCase(), userId);
     phoneIndex.set(normalizedPhone, userId);
+    friendCodeIndex.set(friendCode.toUpperCase(), userId);
 
     saveUsersToDisk();
 
@@ -923,6 +942,8 @@ app.post('/api/users/profile', authenticateToken, (req, res) => {
     const now = Date.now();
     const existing = usersMap.get(req.userId);
 
+    const friendCode = existing?.friendCode || generateFriendCode();
+
     const userRecord = {
       userId: req.userId,
       phoneNumber: req.phoneNumber, // Associated with verified account (protected)
@@ -937,6 +958,7 @@ app.post('/api/users/profile', authenticateToken, (req, res) => {
       createdAt: existing?.createdAt || now,
       updatedAt: now,
       relationshipStatus: 'Add Friend',
+      friendCode: friendCode,
     };
 
     // Update indexes atomically
@@ -946,6 +968,7 @@ app.post('/api/users/profile', authenticateToken, (req, res) => {
     usersMap.set(req.userId, userRecord);
     usernameIndex.set(formattedHandle, req.userId);
     phoneIndex.set(req.phoneNumber, req.userId);
+    friendCodeIndex.set(friendCode.toUpperCase(), req.userId);
 
     saveUsersToDisk();
 
@@ -1152,6 +1175,7 @@ app.get('/api/users/search', authenticateToken, (req, res) => {
     }
 
     const cleanQuery = query.startsWith('@') ? query.substring(1) : query;
+    const cleanQueryUpper = query.toUpperCase();
 
     const results = [];
     for (const user of usersMap.values()) {
@@ -1160,12 +1184,19 @@ app.get('/api/users/search', authenticateToken, (req, res) => {
 
       const userHandle = (user.username || '').toLowerCase().replace('@', '');
       const userDisplay = (user.displayName || '').toLowerCase();
+      const userCode = (user.friendCode || '').toUpperCase();
 
-      if (userHandle.includes(cleanQuery) || userDisplay.includes(cleanQuery)) {
-        // Sanitize: never expose phone number or auth credentials! (PRD Section 8 & 9)
+      const matchesHandle = userHandle.includes(cleanQuery);
+      const matchesDisplay = userDisplay.includes(cleanQuery);
+      const matchesCode = userCode.includes(cleanQueryUpper) || userCode.replace(/[^A-Z0-9]/g, '').includes(cleanQueryUpper.replace(/[^A-Z0-9]/g, ''));
+      const matchesPhone = phoneNumbersMatch(user.phoneNumber, query) || phoneNumbersMatch(user.phoneNumberNormalized, query);
+
+      if (matchesHandle || matchesDisplay || matchesCode || matchesPhone) {
+        // Sanitize: never expose phone number or auth credentials! (PRD Section 8, 9, 31)
+        const rel = getRelationshipStatus(req.userId, user.userId);
         results.push({
           ...sanitizeUser(user, false),
-          relationshipStatus: 'Add Friend', // Structure ready for Part 4
+          relationshipStatus: rel,
         });
       }
 
@@ -1322,6 +1353,143 @@ app.get('/api/users/by-phone', (req, res) => {
   } catch (err) {
     console.error('[User by phone] Error:', err);
     return res.status(500).json({ success: false, error: 'Server error searching user by phone' });
+  }
+});
+
+/**
+ * GET /api/users/by-friend-code
+ * Search registered account by personal Friend Code or QR invite token (PRD Section 8, 9, 10)
+ */
+app.get('/api/users/by-friend-code', (req, res) => {
+  try {
+    const rawCode = (req.query.code || req.query.friendCode || req.query.token || '').toString().trim();
+    if (!rawCode || rawCode.length < 3) {
+      return res.status(400).json({ success: false, error: 'Valid Friend Code is required.' });
+    }
+
+    const authHeader = req.headers['authorization'];
+    const token = (authHeader && authHeader.startsWith('Bearer ')) ? authHeader.substring(7) : (req.query.sessionToken);
+    const session = token ? activeSessions.get(token) : null;
+    const currentUserId = session ? session.userId : null;
+
+    // Normalize code: strip olive://friend/ prefix, trim, uppercase
+    let cleanCode = rawCode.toUpperCase()
+      .replace(/^OLIVE:\/\/FRIEND\//i, '')
+      .replace(/^HTTPS?:\/\/[^\/]+\/FRIEND\//i, '')
+      .trim();
+
+    let matchedUser = null;
+    const userIdByCode = friendCodeIndex.get(cleanCode);
+    if (userIdByCode && usersMap.has(userIdByCode)) {
+      matchedUser = usersMap.get(userIdByCode);
+    }
+
+    if (!matchedUser) {
+      for (const user of usersMap.values()) {
+        const uCode = (user.friendCode || '').toUpperCase();
+        const uQr = (user.qrToken || '').toUpperCase();
+        if (uCode === cleanCode ||
+            uCode.replace(/[^A-Z0-9]/g, '') === cleanCode.replace(/[^A-Z0-9]/g, '') ||
+            uQr === cleanCode ||
+            user.userId === rawCode) {
+          matchedUser = user;
+          break;
+        }
+      }
+    }
+
+    if (!matchedUser) {
+      return res.status(404).json({
+        success: false,
+        notFound: true,
+        message: 'No account found for this Friend Code.',
+      });
+    }
+
+    const rel = currentUserId ? getRelationshipStatus(currentUserId, matchedUser.userId) : 'NONE';
+    const isOwner = currentUserId === matchedUser.userId;
+
+    return res.json({
+      success: true,
+      user: {
+        ...sanitizeUser(matchedUser, isOwner),
+        relationshipStatus: rel,
+      },
+    });
+  } catch (err) {
+    console.error('[User by friend code] Error:', err);
+    return res.status(500).json({ success: false, error: 'Server error searching user by Friend Code.' });
+  }
+});
+
+/**
+ * GET /api/friends/invite/:token
+ * Public invite token / link resolver (PRD Section 16 & 17)
+ */
+app.get('/api/friends/invite/:token', (req, res) => {
+  try {
+    const rawToken = (req.params.token || '').toString().trim().toUpperCase()
+      .replace(/^OLIVE:\/\/FRIEND\//i, '')
+      .replace(/^HTTPS?:\/\/[^\/]+\/FRIEND\//i, '');
+
+    let matchedUser = null;
+    const userIdByCode = friendCodeIndex.get(rawToken);
+    if (userIdByCode && usersMap.has(userIdByCode)) {
+      matchedUser = usersMap.get(userIdByCode);
+    }
+
+    if (!matchedUser) {
+      for (const user of usersMap.values()) {
+        const uCode = (user.friendCode || '').toUpperCase();
+        const uQr = (user.qrToken || '').toUpperCase();
+        if (uCode === rawToken || uQr === rawToken || user.userId === req.params.token) {
+          matchedUser = user;
+          break;
+        }
+      }
+    }
+
+    if (!matchedUser) {
+      return res.status(404).json({ success: false, notFound: true, message: 'Invalid or expired invite link.' });
+    }
+
+    return res.json({
+      success: true,
+      user: sanitizeUser(matchedUser, false),
+    });
+  } catch (err) {
+    console.error('[Resolve invite] Error:', err);
+    return res.status(500).json({ success: false, error: 'Server error resolving invite link.' });
+  }
+});
+
+/**
+ * POST /api/friends/regenerate-code
+ * Generates a new unique Friend Code for authenticated user (PRD Section 8)
+ */
+app.post('/api/friends/regenerate-code', authenticateToken, (req, res) => {
+  try {
+    const user = usersMap.get(req.userId);
+    if (!user) return res.status(404).json({ success: false, error: 'User profile not found.' });
+
+    if (user.friendCode) {
+      friendCodeIndex.delete(user.friendCode.toUpperCase());
+    }
+
+    user.friendCode = generateFriendCode();
+    user.updatedAt = Date.now();
+    friendCodeIndex.set(user.friendCode.toUpperCase(), req.userId);
+    saveUsersToDisk();
+
+    return res.json({
+      success: true,
+      friendCode: user.friendCode,
+      message: 'Friend Code regenerated successfully.',
+      user: sanitizeUser(user, true),
+    });
+  } catch (err) {
+    console.error('[Regenerate Friend Code] Error:', err);
+    return res.status(500).json({ success: false, error: 'Failed to regenerate Friend Code.' });
   }
 });
 

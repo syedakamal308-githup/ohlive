@@ -157,12 +157,19 @@ data class PrivacySettings(
   val friendRequestPermission: String = "Mutual contacts",
 )
 
+fun generateDefaultFriendCode(id: String): String {
+  val clean = id.filter { it.isLetterOrDigit() }.uppercase()
+  val suffix = if (clean.length >= 6) clean.takeLast(6) else (clean + "7K4P9Q").take(6)
+  return "OLV-$suffix"
+}
+
 data class User(
   val id: String,
   val name: String,
   val username: String = "@user",
   val phone: String = "",
   val normalizedPhone: String = "",
+  val friendCode: String = generateDefaultFriendCode(id),
   val countryFlag: String = "🌐",
   val country: String = "United States",
   val avatarUrl: String,

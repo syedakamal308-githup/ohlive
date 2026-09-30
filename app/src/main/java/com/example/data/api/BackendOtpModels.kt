@@ -72,6 +72,25 @@ data class UserProfileDto(
   @Json(name = "createdAt") val createdAt: Long = 0L,
   @Json(name = "updatedAt") val updatedAt: Long = 0L,
   @Json(name = "relationshipStatus") val relationshipStatus: String = "Add Friend",
+  @Json(name = "friendCode") val friendCode: String? = null,
+)
+
+@JsonClass(generateAdapter = true)
+data class UserByFriendCodeResponse(
+  @Json(name = "success") val success: Boolean,
+  @Json(name = "user") val user: UserProfileDto? = null,
+  @Json(name = "notFound") val notFound: Boolean? = false,
+  @Json(name = "message") val message: String? = null,
+  @Json(name = "error") val error: String? = null,
+)
+
+@JsonClass(generateAdapter = true)
+data class RegenerateFriendCodeResponse(
+  @Json(name = "success") val success: Boolean,
+  @Json(name = "friendCode") val friendCode: String? = null,
+  @Json(name = "user") val user: UserProfileDto? = null,
+  @Json(name = "message") val message: String? = null,
+  @Json(name = "error") val error: String? = null,
 )
 
 @JsonClass(generateAdapter = true)

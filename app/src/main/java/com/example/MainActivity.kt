@@ -114,7 +114,11 @@ class MainActivity : ComponentActivity() {
           }
 
           // 🫒 OLIVE 3D COMPANION (PRD Section 1, 2, 16, 17: Persistent interactive mascot overlay)
-          if (uiState.isLoggedIn) {
+          if (uiState.isLoggedIn &&
+            uiState.activeCallSession == null &&
+            uiState.incomingCallSession == null &&
+            !(uiState.activeGameRoom != null && uiState.activeGameType != null)
+          ) {
             OliveCompanionOverlay(manager = companionManager)
           }
         }
