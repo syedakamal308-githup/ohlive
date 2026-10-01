@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "updatedAt": 1790702402415,
+  "updatedAt": 1790858102972,
   "users": [
     {
       "userId": "u_d5dd73e3f019f949",
@@ -14,12 +14,13 @@
       "bio": "Hey there! I am using OLIVE.",
       "country": "Pakistan",
       "membership": "BASIC",
-      "onlineStatus": "ONLINE",
+      "onlineStatus": "OFFLINE",
       "isOnline": true,
       "lastSeen": 1790702402415,
       "createdAt": 1790702402415,
       "updatedAt": 1790702402415,
-      "relationshipStatus": "Add Friend"
+      "relationshipStatus": "Add Friend",
+      "friendCode": "OLV-DT3MLK"
     }
   ]
 }

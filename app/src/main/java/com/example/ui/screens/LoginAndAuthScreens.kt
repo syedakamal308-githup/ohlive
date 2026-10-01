@@ -890,6 +890,63 @@ fun AuthRegistrationView(
       )
     }
 
+    // PRD Section 7 & 8: Pending Friend Invitation Banner for Logged-Out / Unregistered User
+    val context = LocalContext.current
+    val pendingInviteToken = remember(context) { SessionManager(context).getPendingFriendInviteToken() }
+    var pendingSenderName by remember { mutableStateOf<String?>(null) }
+
+    LaunchedEffect(pendingInviteToken) {
+      if (!pendingInviteToken.isNullOrBlank()) {
+        try {
+          val res = com.example.data.api.ExternalSmsAuthRepository.getFriendInviteInfo(pendingInviteToken)
+          pendingSenderName = res.getOrNull()?.sender?.displayName ?: "A friend"
+        } catch (_: Exception) {}
+      }
+    }
+
+    if (!pendingInviteToken.isNullOrBlank()) {
+      Surface(
+        shape = RoundedCornerShape(18.dp),
+        color = Color(0xF21C2612),
+        border = BorderStroke(1.dp, Color(0xFF8BA742)),
+        shadowElevation = 6.dp,
+        modifier = Modifier
+          .fillMaxWidth()
+          .padding(bottom = 12.dp)
+          .testTag("pending_invite_banner"),
+      ) {
+        Row(
+          modifier = Modifier.padding(14.dp),
+          verticalAlignment = Alignment.CenterVertically,
+          horizontalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+          Surface(
+            shape = CircleShape,
+            color = Color(0x338BA742),
+            modifier = Modifier.size(38.dp),
+          ) {
+            Box(contentAlignment = Alignment.Center) {
+              Text("💚", fontSize = 18.sp)
+            }
+          }
+          Column(modifier = Modifier.weight(1f)) {
+            Text(
+              text = "You have a Friend Request 💚",
+              fontWeight = FontWeight.Bold,
+              fontSize = 13.sp,
+              color = Color(0xFFF1F4E8),
+            )
+            Text(
+              text = "${pendingSenderName ?: "A friend"} wants to add you on OLIVE. Create your account or log in to connect.",
+              fontSize = 11.sp,
+              color = Color(0xFFDFE6C8),
+              lineHeight = 15.sp,
+            )
+          }
+        }
+      }
+    }
+
     // Main Card: Semi-transparent dark-olive glass panel (ZERO white rectangular patches)
     Surface(
       shape = RoundedCornerShape(22.dp),

@@ -18,6 +18,7 @@ const PORT = parseInt(process.env.SMS_BACKEND_PORT || '5001', 10);
 const DATA_DIR = path.join(__dirname, 'data');
 const USERS_FILE = path.join(DATA_DIR, 'users.json');
 const FRIENDS_FILE = path.join(DATA_DIR, 'friends.json');
+const INVITES_FILE = path.join(DATA_DIR, 'invites.json');
 const UPLOADS_DIR = path.join(__dirname, 'uploads');
 const AVATARS_DIR = path.join(UPLOADS_DIR, 'avatars');
 
@@ -44,6 +45,7 @@ const phoneIndex = new Map();       // normalizedPhone -> userId
 const friendCodeIndex = new Map();  // friendCode uppercase -> userId
 const friendsMap = new Map();       // userId -> Set<friendUserId>
 const friendRequestsMap = new Map();// recipientId -> Set<senderUserId>
+const invitesMap = new Map();       // secureToken -> InviteRecord
 
 function generateFriendCode() {
   const chars = '23456789ABCDEFGHJKLMNPQRSTUVWXYZ';
@@ -160,6 +162,43 @@ function saveFriendsToDisk() {
 }
 
 /**
+ * Load persistent friend invite tokens from disk
+ */
+function loadInvitesFromDisk() {
+  try {
+    if (fs.existsSync(INVITES_FILE)) {
+      const data = fs.readFileSync(INVITES_FILE, 'utf8');
+      const parsed = JSON.parse(data);
+      if (Array.isArray(parsed.invites)) {
+        parsed.invites.forEach((inv) => {
+          if (inv && inv.secureToken) {
+            invitesMap.set(inv.secureToken, inv);
+          }
+        });
+        console.log(`[Invites DB] Loaded ${invitesMap.size} friend invite tokens from disk.`);
+      }
+    }
+  } catch (err) {
+    console.error('[Invites DB] Error loading invites from disk:', err);
+  }
+}
+
+/**
+ * Atomically save friend invite tokens to disk
+ */
+function saveInvitesToDisk() {
+  try {
+    const list = Array.from(invitesMap.values());
+    const payload = JSON.stringify({ version: 1, updatedAt: Date.now(), invites: list }, null, 2);
+    const tmpFile = `${INVITES_FILE}.tmp.${Date.now()}`;
+    fs.writeFileSync(tmpFile, payload, 'utf8');
+    fs.renameSync(tmpFile, INVITES_FILE);
+  } catch (err) {
+    console.error('[Invites DB] Error saving invites to disk:', err);
+  }
+}
+
+/**
  * Load users from disk into memory
  */
 function loadUsersFromDisk() {
@@ -215,6 +254,7 @@ function saveUsersToDisk() {
 // Initial load
 loadUsersFromDisk();
 loadFriendsFromDisk();
+loadInvitesFromDisk();
 
 /**
  * Sweeper: marks users as OFFLINE if no heartbeat in 2 minutes
@@ -1423,43 +1463,414 @@ app.get('/api/users/by-friend-code', (req, res) => {
 });
 
 /**
- * GET /api/friends/invite/:token
- * Public invite token / link resolver (PRD Section 16 & 17)
+ * POST /api/friends/create-invite
+ * Creates a real, cryptographically secure Friend Request Token and shareable link (PRD Section 1, 2, 3, 4, 10, 11, 12)
  */
-app.get('/api/friends/invite/:token', (req, res) => {
+app.post('/api/friends/create-invite', authenticateToken, (req, res) => {
   try {
-    const rawToken = (req.params.token || '').toString().trim().toUpperCase()
-      .replace(/^OLIVE:\/\/FRIEND\//i, '')
-      .replace(/^HTTPS?:\/\/[^\/]+\/FRIEND\//i, '');
-
-    let matchedUser = null;
-    const userIdByCode = friendCodeIndex.get(rawToken);
-    if (userIdByCode && usersMap.has(userIdByCode)) {
-      matchedUser = usersMap.get(userIdByCode);
+    const { targetUserId, targetPhoneNumber, type } = req.body || {};
+    const sender = usersMap.get(req.userId);
+    if (!sender) {
+      return res.status(404).json({ success: false, error: 'Sender user not found.' });
     }
 
-    if (!matchedUser) {
-      for (const user of usersMap.values()) {
-        const uCode = (user.friendCode || '').toUpperCase();
-        const uQr = (user.qrToken || '').toUpperCase();
-        if (uCode === rawToken || uQr === rawToken || user.userId === req.params.token) {
-          matchedUser = user;
-          break;
+    // Generate secure, high-entropy unique invitation token
+    const secureToken = 'olv_' + crypto.randomBytes(16).toString('hex');
+    const inviteId = 'inv_' + Date.now().toString(36) + '_' + crypto.randomBytes(4).toString('hex');
+
+    const inviteRecord = {
+      inviteId,
+      senderId: req.userId,
+      targetUserId: targetUserId || null,
+      targetPhoneNumber: targetPhoneNumber || null,
+      receiverPhoneHash: targetPhoneNumber ? crypto.createHash('sha256').update(normalizePhoneNumber(targetPhoneNumber)).digest('hex') : null,
+      secureToken,
+      status: 'PENDING',
+      type: type || 'SHARE',
+      createdAt: Date.now(),
+      expiresAt: Date.now() + (30 * 24 * 60 * 60 * 1000), // 30 days validity
+    };
+
+    invitesMap.set(secureToken, inviteRecord);
+    saveInvitesToDisk();
+
+    // If targetUserId is specified, also register pending friend request in backend
+    if (targetUserId && targetUserId !== req.userId && usersMap.has(targetUserId)) {
+      if (!friendRequestsMap.has(targetUserId)) {
+        friendRequestsMap.set(targetUserId, new Set());
+      }
+      friendRequestsMap.get(targetUserId).add(req.userId);
+      saveFriendsToDisk();
+    }
+
+    // Determine authoritative web / app link base URL
+    const host = req.headers['host'] || `10.0.2.2:${PORT}`;
+    const protocol = req.headers['x-forwarded-proto'] || (req.secure ? 'https' : (host.includes('run.app') ? 'https' : req.protocol));
+    const baseUrl = (process.env.FRIEND_INVITE_BASE_URL || `${protocol}://${host}`).replace(/\/api\/?$/, '');
+
+    const inviteUrl = `${baseUrl}/friend-request/${secureToken}`;
+    const deepLinkUrl = `olive://friend-request/${secureToken}`;
+
+    const shareMessage = `💚 You've been invited to connect with me on OLIVE!\n\n${sender.displayName} wants to add you as a friend on OLIVE.\n\n[Open OLIVE & Accept Friend Request]\n${inviteUrl}`;
+
+    return res.json({
+      success: true,
+      inviteId,
+      inviteToken: secureToken,
+      inviteUrl,
+      deepLinkUrl,
+      shareMessage,
+      sender: sanitizeUser(sender, false),
+      expiresAt: inviteRecord.expiresAt,
+    });
+  } catch (err) {
+    console.error('[Create Friend Invite] Error:', err);
+    return res.status(500).json({ success: false, error: 'Server error generating friend invite.' });
+  }
+});
+
+/**
+ * GET /api/friends/invite-token/:token
+ * GET /api/friends/invite/:token
+ * Resolves secure invite token, friend code, or QR code with full sender verification (PRD Section 5, 14, 15, 16)
+ */
+app.get(['/api/friends/invite-token/:token', '/api/friends/invite/:token'], (req, res) => {
+  try {
+    const rawToken = (req.params.token || '').toString().trim()
+      .replace(/^olive:\/\/friend-request\//i, '')
+      .replace(/^olive:\/\/friend\//i, '')
+      .replace(/^https?:\/\/[^\/]+\/friend-request\//i, '')
+      .replace(/^https?:\/\/[^\/]+\/friend\//i, '');
+
+    if (!rawToken) {
+      return res.status(400).json({ success: false, error: 'Valid token is required.' });
+    }
+
+    const authHeader = req.headers['authorization'];
+    const token = (authHeader && authHeader.startsWith('Bearer ')) ? authHeader.substring(7) : (req.query.sessionToken);
+    const session = token ? activeSessions.get(token) : null;
+    const currentUserId = session ? session.userId : null;
+
+    let inviteRecord = invitesMap.get(rawToken);
+    let matchedUser = null;
+
+    if (inviteRecord) {
+      matchedUser = usersMap.get(inviteRecord.senderId);
+    } else {
+      // Fallback to friend code index or userId for compatibility
+      const upper = rawToken.toUpperCase();
+      const userIdByCode = friendCodeIndex.get(upper);
+      if (userIdByCode && usersMap.has(userIdByCode)) {
+        matchedUser = usersMap.get(userIdByCode);
+      } else if (usersMap.has(rawToken)) {
+        matchedUser = usersMap.get(rawToken);
+      } else {
+        for (const user of usersMap.values()) {
+          const uCode = (user.friendCode || '').toUpperCase();
+          const uQr = (user.qrToken || '').toUpperCase();
+          if (uCode === upper || uQr === upper || user.userId === rawToken) {
+            matchedUser = user;
+            break;
+          }
         }
       }
     }
 
     if (!matchedUser) {
-      return res.status(404).json({ success: false, notFound: true, message: 'Invalid or expired invite link.' });
+      return res.status(404).json({
+        success: false,
+        notFound: true,
+        message: 'This OLIVE invitation is invalid or has expired.',
+      });
+    }
+
+    const isExpired = inviteRecord ? (Date.now() > inviteRecord.expiresAt) : false;
+    const isOwner = currentUserId === matchedUser.userId;
+    const isFriends = currentUserId ? (friendsMap.get(currentUserId)?.has(matchedUser.userId) || false) : false;
+    const rel = currentUserId ? getRelationshipStatus(currentUserId, matchedUser.userId) : 'NONE';
+
+    return res.json({
+      success: true,
+      inviteToken: rawToken,
+      status: inviteRecord ? inviteRecord.status : (isFriends ? 'ACCEPTED' : 'PENDING'),
+      isExpired,
+      isAlreadyFriends: isFriends,
+      isOwner,
+      relationshipStatus: isFriends ? 'FRIENDS' : rel,
+      sender: sanitizeUser(matchedUser, isOwner),
+      createdAt: inviteRecord?.createdAt || matchedUser.createdAt,
+      expiresAt: inviteRecord?.expiresAt || (Date.now() + 30 * 24 * 60 * 60 * 1000),
+    });
+  } catch (err) {
+    console.error('[Resolve invite token] Error:', err);
+    return res.status(500).json({ success: false, error: 'Server error resolving friend invite.' });
+  }
+});
+
+/**
+ * POST /api/friends/accept-invite
+ * Backend-verified acceptance of friend invite token (PRD Section 5, 6, 14, 19, 20)
+ */
+app.post('/api/friends/accept-invite', authenticateToken, (req, res) => {
+  try {
+    const rawToken = (req.body?.inviteToken || req.body?.token || '').toString().trim()
+      .replace(/^olive:\/\/friend-request\//i, '')
+      .replace(/^olive:\/\/friend\//i, '')
+      .replace(/^https?:\/\/[^\/]+\/friend-request\//i, '')
+      .replace(/^https?:\/\/[^\/]+\/friend\//i, '');
+
+    if (!rawToken) {
+      return res.status(400).json({ success: false, error: 'Valid invitation token is required.' });
+    }
+
+    let inviteRecord = invitesMap.get(rawToken);
+    let sender = null;
+
+    if (inviteRecord) {
+      sender = usersMap.get(inviteRecord.senderId);
+      if (inviteRecord.expiresAt && Date.now() > inviteRecord.expiresAt) {
+        return res.status(400).json({
+          success: false,
+          error: 'This OLIVE invitation is invalid or has expired.',
+        });
+      }
+      if (inviteRecord.status === 'DECLINED') {
+        return res.status(400).json({
+          success: false,
+          error: 'This friend invitation has already been declined.',
+        });
+      }
+    } else {
+      // Compatibility lookup by code or userId
+      const upper = rawToken.toUpperCase();
+      const userIdByCode = friendCodeIndex.get(upper);
+      if (userIdByCode && usersMap.has(userIdByCode)) {
+        sender = usersMap.get(userIdByCode);
+      } else if (usersMap.has(rawToken)) {
+        sender = usersMap.get(rawToken);
+      }
+    }
+
+    if (!sender) {
+      return res.status(404).json({
+        success: false,
+        error: 'This OLIVE invitation is invalid or has expired.',
+      });
+    }
+
+    if (sender.userId === req.userId) {
+      return res.status(400).json({
+        success: false,
+        error: 'You cannot accept your own friend invite.',
+      });
+    }
+
+    // Check if already friends
+    const myFriends = friendsMap.get(req.userId) || new Set();
+    if (myFriends.has(sender.userId)) {
+      return res.json({
+        success: true,
+        status: 'FRIENDS',
+        alreadyFriends: true,
+        message: `You are already friends with ${sender.displayName}.`,
+        sender: sanitizeUser(sender, false),
+      });
+    }
+
+    // Create bidirectional friendship in real backend database
+    if (!friendsMap.has(req.userId)) friendsMap.set(req.userId, new Set());
+    if (!friendsMap.has(sender.userId)) friendsMap.set(sender.userId, new Set());
+    friendsMap.get(req.userId).add(sender.userId);
+    friendsMap.get(sender.userId).add(req.userId);
+
+    // Clean up any pending friend requests in both directions
+    if (friendRequestsMap.has(req.userId)) {
+      friendRequestsMap.get(req.userId).delete(sender.userId);
+    }
+    if (friendRequestsMap.has(sender.userId)) {
+      friendRequestsMap.get(sender.userId).delete(req.userId);
+    }
+
+    // Mark invite record as ACCEPTED
+    if (inviteRecord) {
+      inviteRecord.status = 'ACCEPTED';
+      inviteRecord.acceptedBy = req.userId;
+      inviteRecord.acceptedAt = Date.now();
+      saveInvitesToDisk();
+    }
+
+    saveFriendsToDisk();
+
+    return res.json({
+      success: true,
+      status: 'FRIENDS',
+      message: `Friend Added Successfully 💚\nYou and ${sender.displayName} are now friends.`,
+      sender: sanitizeUser(sender, false),
+    });
+  } catch (err) {
+    console.error('[Accept Invite] Error:', err);
+    return res.status(500).json({ success: false, error: 'Couldn\'t accept friend request. Please try again.' });
+  }
+});
+
+/**
+ * POST /api/friends/decline-invite
+ * Declines invitation token (PRD Section 18)
+ */
+app.post('/api/friends/decline-invite', authenticateToken, (req, res) => {
+  try {
+    const rawToken = (req.body?.inviteToken || req.body?.token || '').toString().trim()
+      .replace(/^olive:\/\/friend-request\//i, '')
+      .replace(/^olive:\/\/friend\//i, '')
+      .replace(/^https?:\/\/[^\/]+\/friend-request\//i, '');
+
+    if (!rawToken) {
+      return res.status(400).json({ success: false, error: 'Valid invitation token is required.' });
+    }
+
+    const inviteRecord = invitesMap.get(rawToken);
+    if (inviteRecord) {
+      inviteRecord.status = 'DECLINED';
+      inviteRecord.declinedBy = req.userId;
+      inviteRecord.declinedAt = Date.now();
+      saveInvitesToDisk();
+
+      if (inviteRecord.senderId && friendRequestsMap.has(req.userId)) {
+        friendRequestsMap.get(req.userId).delete(inviteRecord.senderId);
+        saveFriendsToDisk();
+      }
     }
 
     return res.json({
       success: true,
-      user: sanitizeUser(matchedUser, false),
+      status: 'DECLINED',
+      message: 'Friend request declined.',
     });
   } catch (err) {
-    console.error('[Resolve invite] Error:', err);
-    return res.status(500).json({ success: false, error: 'Server error resolving invite link.' });
+    console.error('[Decline Invite] Error:', err);
+    return res.status(500).json({ success: false, error: 'Server error declining invite.' });
+  }
+});
+
+/**
+ * GET /friend-request/:token
+ * Public Web Landing Page with App Link redirect (PRD Section 2, 4, 22)
+ */
+app.get('/friend-request/:token', (req, res) => {
+  try {
+    const rawToken = (req.params.token || '').toString().trim();
+    let invite = invitesMap.get(rawToken);
+    let sender = invite ? usersMap.get(invite.senderId) : null;
+
+    if (!sender) {
+      const upper = rawToken.toUpperCase();
+      const userIdByCode = friendCodeIndex.get(upper);
+      if (userIdByCode) sender = usersMap.get(userIdByCode);
+    }
+
+    const senderName = sender ? sender.displayName : 'A friend';
+    const senderAvatar = sender?.profileImage || 'https://images.unsplash.com/photo-1534528741775-53994a69daeb?w=400';
+    const deepLink = `olive://friend-request/${encodeURIComponent(rawToken)}`;
+
+    const html = `<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>OLIVE — Friend Request from ${senderName}</title>
+  <meta property="og:title" content="OLIVE — Friend Request from ${senderName}">
+  <meta property="og:description" content="${senderName} wants to add you as a friend on OLIVE. Tap to accept!">
+  <meta property="og:image" content="${senderAvatar}">
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      background: radial-gradient(circle at top, #1E2A15 0%, #121A0C 100%);
+      color: #F1F4E8;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      min-height: 100vh;
+      padding: 20px;
+    }
+    .card {
+      background: rgba(30, 42, 21, 0.85);
+      backdrop-filter: blur(16px);
+      border: 1px solid rgba(107, 131, 73, 0.4);
+      border-radius: 28px;
+      padding: 32px 24px;
+      max-width: 400px;
+      width: 100%;
+      text-align: center;
+      box-shadow: 0 20px 40px rgba(0,0,0,0.5);
+    }
+    .avatar {
+      width: 96px;
+      height: 96px;
+      border-radius: 50%;
+      object-fit: cover;
+      border: 3px solid #8BA742;
+      margin: 0 auto 16px;
+      display: block;
+      box-shadow: 0 8px 16px rgba(0,0,0,0.3);
+    }
+    h1 { font-size: 22px; font-weight: 800; color: #F1F4E8; margin-bottom: 6px; }
+    p.sub { font-size: 14px; color: #BAC7A7; margin-bottom: 24px; line-height: 1.4; }
+    .btn {
+      display: block;
+      width: 100%;
+      padding: 14px;
+      margin-bottom: 12px;
+      border-radius: 14px;
+      font-size: 15px;
+      font-weight: 700;
+      text-decoration: none;
+      cursor: pointer;
+      transition: all 0.2s ease;
+      border: none;
+    }
+    .btn-primary {
+      background: #8BA742;
+      color: #121A0C;
+      box-shadow: 0 4px 14px rgba(139, 167, 66, 0.4);
+    }
+    .btn-secondary {
+      background: rgba(42, 56, 29, 0.6);
+      color: #DFE6C8;
+      border: 1px solid rgba(107, 131, 73, 0.4);
+    }
+    .tag {
+      display: inline-block;
+      padding: 4px 12px;
+      background: rgba(139, 167, 66, 0.15);
+      border-radius: 12px;
+      color: #A5C34A;
+      font-size: 12px;
+      font-weight: 600;
+      margin-bottom: 14px;
+    }
+  </style>
+  <script>
+    // Automatic deep link launch on supported mobile devices
+    if (/Android/i.test(navigator.userAgent)) {
+      window.location.href = "${deepLink}";
+    }
+  </script>
+</head>
+<body>
+  <div class="card">
+    <div class="tag">🫒 OLIVE FRIEND INVITATION</div>
+    <img src="${senderAvatar}" alt="${senderName}" class="avatar" />
+    <h1>${senderName}</h1>
+    <p class="sub">wants to add you as a friend on <strong>OLIVE</strong>.</p>
+    <a href="${deepLink}" class="btn btn-primary">🌿 Open in OLIVE & Accept</a>
+    <a href="/" class="btn btn-secondary">Get OLIVE App</a>
+  </div>
+</body>
+</html>`;
+    return res.send(html);
+  } catch (e) {
+    return res.status(500).send('Error loading invitation');
   }
 });
 

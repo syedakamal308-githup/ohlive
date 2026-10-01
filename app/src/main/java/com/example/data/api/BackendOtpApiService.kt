@@ -152,4 +152,30 @@ interface BackendOtpApiService {
     @Header("Authorization") authorization: String,
     @Path("friendId") friendId: String,
   ): Response<FriendActionResponse>
+
+  // --- Real Friend Request Link & Token Endpoints (PRD Section 1 - 23) ---
+
+  @POST("friends/create-invite")
+  suspend fun createFriendInvite(
+    @Header("Authorization") authorization: String,
+    @Body request: CreateFriendInviteRequest,
+  ): Response<CreateFriendInviteResponse>
+
+  @GET("friends/invite-token/{token}")
+  suspend fun getFriendInviteInfo(
+    @Path("token") token: String,
+    @Header("Authorization") authorization: String? = null,
+  ): Response<FriendInviteInfoResponse>
+
+  @POST("friends/accept-invite")
+  suspend fun acceptFriendInvite(
+    @Header("Authorization") authorization: String,
+    @Body request: AcceptFriendInviteRequest,
+  ): Response<FriendActionResponse>
+
+  @POST("friends/decline-invite")
+  suspend fun declineFriendInvite(
+    @Header("Authorization") authorization: String,
+    @Body request: DeclineFriendInviteRequest,
+  ): Response<FriendActionResponse>
 }

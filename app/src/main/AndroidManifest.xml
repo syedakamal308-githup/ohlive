@@ -32,6 +32,39 @@
 
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
+
+            <!-- Real OLIVE Deep Links (PRD Section 4 & 22) -->
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data
+                    android:scheme="olive"
+                    android:host="friend-request" />
+                <data
+                    android:scheme="olive"
+                    android:host="friend" />
+            </intent-filter>
+
+            <!-- Real OLIVE Web App Links (PRD Section 4 & 22) -->
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data
+                    android:scheme="https"
+                    android:host="ais-dev-u5kt3b234ljcu7q23osp53-230157807518.asia-southeast1.run.app"
+                    android:pathPrefix="/friend-request" />
+                <data
+                    android:scheme="https"
+                    android:host="ais-pre-u5kt3b234ljcu7q23osp53-230157807518.asia-southeast1.run.app"
+                    android:pathPrefix="/friend-request" />
+                <data
+                    android:scheme="http"
+                    android:host="10.0.2.2"
+                    android:port="5001"
+                    android:pathPrefix="/friend-request" />
+            </intent-filter>
         </activity>
     </application>
 

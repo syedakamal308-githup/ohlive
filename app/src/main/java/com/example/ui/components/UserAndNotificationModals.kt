@@ -26,6 +26,7 @@ import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Notifications
 import androidx.compose.material.icons.filled.PersonAdd
 import androidx.compose.material.icons.filled.PersonRemove
+import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.SportsEsports
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.filled.WavingHand
@@ -236,6 +237,7 @@ fun UserDetailDialog(
   onRemoveFriend: (User) -> Unit = {},
   onUpdateRelationship: (User, RelationshipLevel) -> Unit = { _, _ -> },
   onBlock: (User) -> Unit = {},
+  onShareFriendInvite: (User) -> Unit = {},
 ) {
   var showBlockConfirmation by remember { mutableStateOf(false) }
   var showRemoveConfirmation by remember { mutableStateOf(false) }
@@ -578,7 +580,7 @@ fun UserDetailDialog(
           !hasSentPending -> {
             Row(
               modifier = Modifier.fillMaxWidth(),
-              horizontalArrangement = Arrangement.spacedBy(10.dp),
+              horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
               Button(
                 onClick = {
@@ -590,19 +592,19 @@ fun UserDetailDialog(
                 modifier = Modifier.weight(1f),
               ) {
                 Icon(Icons.Filled.PersonAdd, contentDescription = null, modifier = Modifier.size(16.dp))
-                Spacer(modifier = Modifier.width(6.dp))
-                Text("Add Friend", fontWeight = FontWeight.Bold)
+                Spacer(modifier = Modifier.width(4.dp))
+                Text("Add Friend", fontWeight = FontWeight.Bold, fontSize = 12.sp)
               }
-              Button(
-                onClick = { onWave(user) },
+              OutlinedButton(
+                onClick = {
+                  onShareFriendInvite(user)
+                },
                 shape = RoundedCornerShape(percent = 50),
-                colors = ButtonDefaults.buttonColors(
-                  containerColor = OliveSecondaryFixed.copy(alpha = 0.5f),
-                  contentColor = OlivePrimary,
-                ),
                 modifier = Modifier.weight(1f),
               ) {
-                Text("Wave 👋", fontWeight = FontWeight.Bold)
+                Icon(Icons.Filled.Share, contentDescription = null, modifier = Modifier.size(14.dp))
+                Spacer(modifier = Modifier.width(4.dp))
+                Text("Share Link", fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
               }
             }
           }

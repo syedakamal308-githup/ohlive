@@ -845,4 +845,106 @@ object ExternalSmsAuthRepository {
       Result.failure(e)
     }
   }
+
+  // --- Real Friend Request Link & Token System (PRD Section 1 - 23) ---
+
+  /**
+   * Creates a cryptographically secure friend request token and invite link on backend
+   */
+  suspend fun createFriendInvite(
+    sessionToken: String,
+    targetUserId: String? = null,
+    targetPhoneNumber: String? = null,
+    type: String = "SHARE",
+  ): Result<CreateFriendInviteResponse> = withContext(Dispatchers.IO) {
+    try {
+      ensureCurrentBaseUrl()
+      val response = apiService.createFriendInvite(
+        "Bearer $sessionToken",
+        CreateFriendInviteRequest(
+          targetUserId = targetUserId,
+          targetPhoneNumber = targetPhoneNumber,
+          type = type,
+        ),
+      )
+      if (response.isSuccessful && response.body() != null) {
+        Result.success(response.body()!!)
+      } else {
+        Result.failure(Exception(response.message()))
+      }
+    } catch (e: Exception) {
+      Log.w(TAG, "Error creating friend invite: ${e.message}")
+      Result.failure(e)
+    }
+  }
+
+  /**
+   * Resolves invite token details and sender profile from backend
+   */
+  suspend fun getFriendInviteInfo(
+    token: String,
+    sessionToken: String? = null,
+  ): Result<FriendInviteInfoResponse> = withContext(Dispatchers.IO) {
+    try {
+      ensureCurrentBaseUrl()
+      val authHeader = if (!sessionToken.isNullOrBlank()) "Bearer $sessionToken" else null
+      val response = apiService.getFriendInviteInfo(token, authHeader)
+      if (response.isSuccessful && response.body() != null) {
+        Result.success(response.body()!!)
+      } else {
+        Result.failure(Exception(response.message()))
+      }
+    } catch (e: Exception) {
+      Log.w(TAG, "Error resolving friend invite token: ${e.message}")
+      Result.failure(e)
+    }
+  }
+
+  /**
+   * Accepts friend request via invite token with real backend verification
+   */
+  suspend fun acceptFriendInvite(
+    sessionToken: String,
+    inviteToken: String,
+  ): Result<FriendActionResponse> = withContext(Dispatchers.IO) {
+    try {
+      ensureCurrentBaseUrl()
+      val response = apiService.acceptFriendInvite(
+        "Bearer $sessionToken",
+        AcceptFriendInviteRequest(inviteToken = inviteToken),
+      )
+      if (response.isSuccessful && response.body() != null) {
+        Result.success(response.body()!!)
+      } else {
+        Result.failure(Exception(response.message()))
+      }
+    } catch (e: Exception) {
+      Log.w(TAG, "Error accepting friend invite token: ${e.message}")
+      Result.failure(e)
+    }
+  }
+
+  /**
+   * Declines friend request via invite token
+   */
+  suspend fun declineFriendInvite(
+    sessionToken: String,
+    inviteToken: String,
+  ): Result<FriendActionResponse> = withContext(Dispatchers.IO) {
+    try {
+      ensureCurrentBaseUrl()
+      val response = apiService.declineFriendInvite(
+        "Bearer $sessionToken",
+        DeclineFriendInviteRequest(inviteToken = inviteToken),
+      )
+      if (response.isSuccessful && response.body() != null) {
+        Result.success(response.body()!!)
+      } else {
+        Result.failure(Exception(response.message()))
+      }
+    } catch (e: Exception) {
+      Log.w(TAG, "Error declining friend invite token: ${e.message}")
+      Result.failure(e)
+    }
+  }
 }

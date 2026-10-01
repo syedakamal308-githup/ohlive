@@ -22,6 +22,23 @@ object BackendConfig {
   // Centralized API Base URL constant and getter
   const val DEFAULT_API_BASE_URL = "http://10.0.2.2:5001/api/"
 
+  // Authoritative deep-link & web URL base for Friend Invites (PRD Section 2, 4, 22)
+  // Centralized web domain; never uses broken olivechat.app
+  const val DEFAULT_INVITE_WEB_DOMAIN = "https://ais-dev-u5kt3b234ljcu7q23osp53-230157807518.asia-southeast1.run.app"
+
+  val FRIEND_INVITE_BASE_URL: String
+    get() {
+      val base = getBaseUrl()
+      return if (base.startsWith("https://")) {
+        base.removeSuffix("/api/").removeSuffix("/api").removeSuffix("/")
+      } else {
+        DEFAULT_INVITE_WEB_DOMAIN
+      }
+    }
+
+  fun buildFriendInviteLink(token: String): String = "$FRIEND_INVITE_BASE_URL/friend-request/$token"
+  fun buildFriendDeepLink(token: String): String = "olive://friend-request/$token"
+
   // Alias for centralized API_BASE_URL access across the project
   val API_BASE_URL: String
     get() = getBaseUrl()

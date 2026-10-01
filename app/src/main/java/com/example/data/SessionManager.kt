@@ -234,6 +234,21 @@ class SessionManager(context: Context) {
     }
   }
 
+  fun savePendingFriendInviteToken(token: String) {
+    prefs.edit().putString(KEY_PENDING_FRIEND_INVITE_TOKEN, token.trim()).apply()
+    Log.i("OLIVE_INVITE", "Persisted pending friend invite token: $token")
+  }
+
+  fun getPendingFriendInviteToken(): String? {
+    val token = prefs.getString(KEY_PENDING_FRIEND_INVITE_TOKEN, null)?.trim()
+    return if (!token.isNullOrBlank()) token else null
+  }
+
+  fun clearPendingFriendInviteToken() {
+    prefs.edit().remove(KEY_PENDING_FRIEND_INVITE_TOKEN).apply()
+    Log.i("OLIVE_INVITE", "Cleared pending friend invite token")
+  }
+
   companion object {
     private const val KEY_AUTH_TOKEN = "session_auth_token"
     private const val KEY_USER_ID = "session_user_id"
@@ -245,5 +260,6 @@ class SessionManager(context: Context) {
     private const val KEY_EXPIRES_AT = "session_expires_at"
     private const val KEY_IS_REGISTERED = "session_is_registered"
     private const val KEY_ALL_REGISTERED_USERS = "session_all_registered_users"
+    private const val KEY_PENDING_FRIEND_INVITE_TOKEN = "session_pending_friend_invite_token"
   }
 }

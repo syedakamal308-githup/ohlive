@@ -1,5 +1,6 @@
 package com.example
 
+import android.content.Intent
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
@@ -30,6 +31,7 @@ import com.example.ui.components.AnimeAvatarGalleryDialog
 import com.example.ui.components.CreateGameSelectionDialog
 import com.example.ui.components.CreateRoomDialog
 import com.example.ui.components.EcoDialog
+import com.example.ui.components.FriendRequestDialog
 import com.example.ui.components.GameLobbyDialog
 import com.example.ui.components.InviteFriendsDialog
 import com.example.ui.components.JoinGameCodeDialog
@@ -87,6 +89,7 @@ class MainActivity : ComponentActivity() {
     com.example.data.api.BackendConfig.init(applicationContext)
     com.example.data.FirebaseBackendService.initialize(applicationContext)
     viewModel.initializeSession(SessionManager(this))
+    handleIncomingIntent(intent)
     setContent {
       val uiState by viewModel.uiState.collectAsStateWithLifecycle()
       val companionManager = remember { com.example.companion.OliveCompanionManager.getInstance() }
@@ -123,6 +126,44 @@ class MainActivity : ComponentActivity() {
           }
         }
       }
+    }
+  }
+
+  override fun onNewIntent(intent: Intent) {
+    super.onNewIntent(intent)
+    setIntent(intent)
+    handleIncomingIntent(intent)
+  }
+
+  /**
+   * Processes incoming friend request deep links & web app links (PRD Section 4 & 5).
+   * Supports:
+   * - olive://friend-request/<token>
+   * - olive://friend/<token>
+   * - https://.../friend-request/<token>
+   */
+  private fun handleIncomingIntent(intent: Intent?) {
+    val uri = intent?.data ?: return
+    android.util.Log.i("OLIVE_DEEP_LINK", "Incoming intent URI: $uri")
+    val pathSegments = uri.pathSegments
+    val token = when {
+      !uri.getQueryParameter("token").isNullOrBlank() -> {
+        uri.getQueryParameter("token")
+      }
+      uri.scheme.equals("olive", ignoreCase = true) &&
+        (uri.host.equals("friend-request", ignoreCase = true) || uri.host.equals("friend", ignoreCase = true)) -> {
+        pathSegments.firstOrNull() ?: uri.lastPathSegment
+      }
+      uri.path?.contains("/friend-request/", ignoreCase = true) == true -> {
+        pathSegments.lastOrNull()
+      }
+      uri.path?.contains("/friend/", ignoreCase = true) == true -> {
+        pathSegments.lastOrNull()
+      }
+      else -> null
+    }
+    if (!token.isNullOrBlank()) {
+      viewModel.handleFriendInviteToken(token)
     }
   }
 }
@@ -448,6 +489,7 @@ fun OliveApp(
       onRemoveFriend = { viewModel.removeFriend(it, context) },
       onUpdateRelationship = { targetUser, level -> viewModel.updateRelationshipLevel(targetUser, level) },
       onBlock = { viewModel.blockUser(it, context) },
+      onShareFriendInvite = { targetUser -> viewModel.openInviteFriendsDialog(targetUser) },
     )
   }
 
@@ -561,11 +603,35 @@ fun OliveApp(
     }
   }
 
-  // Invite Friends Modal (PRD Section 8 - Share link / SMS / QR)
+  // Invite Friends Modal (PRD Section 1, 10, 11, 12 - Real Link / WhatsApp / SMS / Native Share)
   if (uiState.isInviteFriendsDialogOpen) {
     InviteFriendsDialog(
       currentUser = uiState.currentUser,
+      sessionToken = viewModel.getSessionToken() ?: "",
+      targetUserId = uiState.targetUserForInviteShare?.id,
+      targetPhoneNumber = uiState.targetUserForInviteShare?.phone,
       onDismiss = { viewModel.closeInviteFriendsDialog() },
+    )
+  }
+
+  // Real Friend Request Link & Token Dialog (PRD Section 5, 6, 14, 15, 16, 17, 18, 19)
+  uiState.incomingFriendInvite?.let { inviteDetails ->
+    FriendRequestDialog(
+      inviteDetails = inviteDetails,
+      isAccepting = uiState.isAcceptingFriendInvite,
+      successMessage = uiState.inviteAcceptSuccessMessage,
+      errorMessage = uiState.inviteErrorMessage,
+      onAccept = { token -> viewModel.acceptFriendInvite(token) },
+      onDecline = { token -> viewModel.declineFriendInvite(token) },
+      onOpenChat = { targetUser ->
+        viewModel.dismissFriendInviteDialog()
+        viewModel.openChat(targetUser)
+      },
+      onEnterFriendCode = {
+        viewModel.dismissFriendInviteDialog()
+        viewModel.selectTab(OliveTab.FRIENDS)
+      },
+      onDismiss = { viewModel.dismissFriendInviteDialog() },
     )
   }
 }

@@ -14,6 +14,7 @@ import com.example.data.RealBackendRepository
 import com.example.data.SampleData
 import com.example.data.SessionManager
 import com.example.data.api.ExternalSmsAuthRepository
+import com.example.data.api.toUser
 import kotlinx.coroutines.isActive
 import com.example.model.AccountState
 import com.example.model.AnimeAvatar
@@ -52,6 +53,20 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+
+data class FriendInviteDetails(
+  val token: String,
+  val status: String = "PENDING",
+  val isExpired: Boolean = false,
+  val isAlreadyFriends: Boolean = false,
+  val isOwner: Boolean = false,
+  val relationshipStatus: String? = null,
+  val sender: User,
+  val createdAt: Long? = null,
+  val expiresAt: Long? = null,
+  val notFound: Boolean = false,
+  val errorMessage: String? = null,
+)
 
 data class OliveUiState(
   val currentTab: OliveTab = OliveTab.CHATS,
@@ -122,6 +137,13 @@ data class OliveUiState(
   val gameTargetUser: User? = null,
   // Invite Friends (PRD Section 5)
   val isInviteFriendsDialogOpen: Boolean = false,
+  val targetUserForInviteShare: User? = null,
+  // Real Friend Request Link & Token System (PRD Section 1 - 23)
+  val incomingFriendInvite: FriendInviteDetails? = null,
+  val isAcceptingFriendInvite: Boolean = false,
+  val inviteAcceptSuccessMessage: String? = null,
+  val inviteErrorMessage: String? = null,
+  val pendingInviteSenderName: String? = null,
   // User Search (Part 2 PRD Section 9)
   val userSearchResults: List<User> = emptyList(),
   val isUserSearching: Boolean = false,
@@ -222,12 +244,14 @@ class OliveViewModel : ViewModel() {
           }
           refreshUserData(storedUser.id)
           syncRegisteredUsers()
+          checkPendingInviteAfterAuth()
           return@launch
         }
       }
 
       // No valid session on device: show Registration screen
       _uiState.update { it.copy(isLoggedIn = false, currentUser = SampleData.defaultUser) }
+      checkPendingInviteWhenLoggedOut()
     }
   }
 
@@ -253,6 +277,7 @@ class OliveViewModel : ViewModel() {
     }
     refreshUserData(user.id)
     syncRegisteredUsers()
+    checkPendingInviteAfterAuth()
   }
 
   fun deleteAccount() {
@@ -704,11 +729,30 @@ class OliveViewModel : ViewModel() {
 
   fun inviteContact(context: Context, contact: DeviceContact) {
     val currentUserId = _uiState.value.currentUser.id
-    val (launched, record) = ContactsManager.openNativeInviteShare(context, contact, currentUserId)
-    if (launched) {
-      _uiState.update { it.copy(snackbarMessage = "Invitation created for ${contact.displayName} 🌿") }
-    } else {
-      _uiState.update { it.copy(snackbarMessage = "Could not launch sharing app on this device.") }
+    val sessionToken = getSessionToken()
+    viewModelScope.launch {
+      var realInviteLink: String? = null
+      if (!sessionToken.isNullOrBlank()) {
+        try {
+          val res = com.example.data.api.ExternalSmsAuthRepository.createFriendInvite(
+            sessionToken = sessionToken,
+            targetPhoneNumber = contact.normalizedPhoneNumber,
+            type = "SMS",
+          )
+          realInviteLink = res.getOrNull()?.inviteUrl
+        } catch (_: Exception) {}
+      }
+      val (launched, _) = ContactsManager.openNativeInviteShare(
+        context = context,
+        contact = contact,
+        inviterUserId = currentUserId,
+        customInviteLink = realInviteLink,
+      )
+      if (launched) {
+        _uiState.update { it.copy(snackbarMessage = "Friend invite created for ${contact.displayName} 🌿") }
+      } else {
+        _uiState.update { it.copy(snackbarMessage = "Could not launch sharing app on this device.") }
+      }
     }
   }
 
@@ -801,8 +845,8 @@ class OliveViewModel : ViewModel() {
     }
   }
 
-  fun openGeneralInvite(context: Context) {
-    ContactsManager.openGeneralInviteShare(context)
+  fun openGeneralInvite(context: Context? = null) {
+    openInviteFriendsDialog()
   }
 
   fun updateRelationshipLevel(user: User, level: RelationshipLevel) {
@@ -1775,14 +1819,192 @@ class OliveViewModel : ViewModel() {
   }
 
   // ==========================================
+  // 💌 Real Friend Request Link & Token System (PRD Section 1 - 23)
+  // ==========================================
+  fun handleFriendInviteToken(rawToken: String) {
+    val cleanToken = rawToken.trim()
+      .removePrefix("olive://friend-request/")
+      .removePrefix("olive://friend/")
+      .substringAfterLast("/friend-request/")
+      .trim()
+
+    if (cleanToken.isBlank()) return
+
+    viewModelScope.launch {
+      val isLogged = _uiState.value.isLoggedIn
+      if (!isLogged) {
+        sessionManager?.savePendingFriendInviteToken(cleanToken)
+        val infoRes = com.example.data.api.ExternalSmsAuthRepository.getFriendInviteInfo(cleanToken)
+        val senderName = infoRes.getOrNull()?.sender?.displayName ?: "A friend"
+        _uiState.update {
+          it.copy(
+            pendingInviteSenderName = senderName,
+            snackbarMessage = "$senderName sent you a friend request on OLIVE! Log in to accept. 💚",
+          )
+        }
+      } else {
+        fetchAndShowFriendInvite(cleanToken)
+      }
+    }
+  }
+
+  fun checkPendingInviteAfterAuth() {
+    val pendingToken = sessionManager?.getPendingFriendInviteToken()
+    if (!pendingToken.isNullOrBlank() && _uiState.value.isLoggedIn) {
+      viewModelScope.launch {
+        fetchAndShowFriendInvite(pendingToken)
+      }
+    }
+  }
+
+  fun checkPendingInviteWhenLoggedOut() {
+    val pendingToken = sessionManager?.getPendingFriendInviteToken()
+    if (!pendingToken.isNullOrBlank()) {
+      viewModelScope.launch {
+        val infoRes = com.example.data.api.ExternalSmsAuthRepository.getFriendInviteInfo(pendingToken)
+        val senderName = infoRes.getOrNull()?.sender?.displayName ?: "A friend"
+        _uiState.update {
+          it.copy(
+            pendingInviteSenderName = senderName,
+          )
+        }
+      }
+    }
+  }
+
+  private suspend fun fetchAndShowFriendInvite(token: String) {
+    val sessionToken = getSessionToken()
+    val res = com.example.data.api.ExternalSmsAuthRepository.getFriendInviteInfo(token, sessionToken)
+    if (res.isSuccess) {
+      val dto = res.getOrNull()
+      if (dto != null && dto.sender != null) {
+        val senderUser = dto.sender.toUser()
+        _uiState.update {
+          it.copy(
+            incomingFriendInvite = FriendInviteDetails(
+              token = token,
+              status = dto.status ?: "PENDING",
+              isExpired = dto.isExpired,
+              isAlreadyFriends = dto.isAlreadyFriends,
+              isOwner = dto.isOwner,
+              relationshipStatus = dto.relationshipStatus,
+              sender = senderUser,
+              createdAt = dto.createdAt,
+              expiresAt = dto.expiresAt,
+              notFound = dto.notFound ?: false,
+            ),
+            inviteErrorMessage = null,
+            inviteAcceptSuccessMessage = null,
+          )
+        }
+        return
+      }
+    }
+
+    _uiState.update {
+      it.copy(
+        incomingFriendInvite = FriendInviteDetails(
+          token = token,
+          sender = User(id = "", name = "Friend", avatarUrl = ""),
+          notFound = true,
+          isExpired = true,
+          errorMessage = "This OLIVE invitation is invalid or has expired.",
+        ),
+        inviteErrorMessage = "This OLIVE invitation is invalid or has expired.",
+      )
+    }
+  }
+
+  fun acceptFriendInvite(token: String) {
+    val sessionToken = getSessionToken()
+    if (sessionToken.isNullOrBlank()) {
+      _uiState.update {
+        it.copy(
+          inviteErrorMessage = "Please log in to accept this friend request."
+        )
+      }
+      return
+    }
+    _uiState.update { it.copy(isAcceptingFriendInvite = true, inviteErrorMessage = null) }
+    viewModelScope.launch {
+      val result = com.example.data.api.ExternalSmsAuthRepository.acceptFriendInvite(sessionToken, token)
+      if (result.isSuccess) {
+        val actionRes = result.getOrNull()
+        val senderName = _uiState.value.incomingFriendInvite?.sender?.name ?: "Friend"
+        val successMsg = actionRes?.message ?: "Friend Added Successfully 💚\nYou and $senderName are now friends."
+        _uiState.update { state ->
+          val sender = state.incomingFriendInvite?.sender
+          val updatedFriends = if (sender != null && !state.friends.any { it.id == sender.id }) {
+            state.friends + sender
+          } else {
+            state.friends
+          }
+          state.copy(
+            isAcceptingFriendInvite = false,
+            friends = updatedFriends,
+            inviteAcceptSuccessMessage = successMsg,
+            snackbarMessage = successMsg,
+            incomingFriendInvite = state.incomingFriendInvite?.copy(
+              status = "ACCEPTED",
+              isAlreadyFriends = true,
+            ),
+          )
+        }
+        sessionManager?.clearPendingFriendInviteToken()
+        val currentUserId = _uiState.value.currentUser.id
+        if (currentUserId.isNotBlank()) {
+          refreshUserData(currentUserId)
+        }
+      } else {
+        val errMsg = result.exceptionOrNull()?.message ?: "Couldn't accept friend request. Please try again."
+        _uiState.update {
+          it.copy(
+            isAcceptingFriendInvite = false,
+            inviteErrorMessage = errMsg,
+          )
+        }
+      }
+    }
+  }
+
+  fun declineFriendInvite(token: String) {
+    val sessionToken = getSessionToken()
+    if (sessionToken.isNullOrBlank()) {
+      sessionManager?.clearPendingFriendInviteToken()
+      _uiState.update { it.copy(incomingFriendInvite = null) }
+      return
+    }
+    viewModelScope.launch {
+      com.example.data.api.ExternalSmsAuthRepository.declineFriendInvite(sessionToken, token)
+      sessionManager?.clearPendingFriendInviteToken()
+      _uiState.update {
+        it.copy(
+          incomingFriendInvite = null,
+          snackbarMessage = "Friend request declined.",
+        )
+      }
+    }
+  }
+
+  fun dismissFriendInviteDialog() {
+    _uiState.update {
+      it.copy(
+        incomingFriendInvite = null,
+        inviteAcceptSuccessMessage = null,
+        inviteErrorMessage = null,
+      )
+    }
+  }
+
+  // ==========================================
   // 💌 Invite Friends & Refresh (PRD Sections 5 & 6)
   // ==========================================
-  fun openInviteFriendsDialog() {
-    _uiState.update { it.copy(isInviteFriendsDialogOpen = true) }
+  fun openInviteFriendsDialog(targetUser: User? = null) {
+    _uiState.update { it.copy(isInviteFriendsDialogOpen = true, targetUserForInviteShare = targetUser) }
   }
 
   fun closeInviteFriendsDialog() {
-    _uiState.update { it.copy(isInviteFriendsDialogOpen = false) }
+    _uiState.update { it.copy(isInviteFriendsDialogOpen = false, targetUserForInviteShare = null) }
   }
 
   fun refreshContacts() {

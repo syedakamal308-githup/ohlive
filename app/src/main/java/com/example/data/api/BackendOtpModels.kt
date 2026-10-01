@@ -186,6 +186,55 @@ data class FriendActionResponse(
   @Json(name = "status") val status: String? = null,
   @Json(name = "message") val message: String? = null,
   @Json(name = "error") val error: String? = null,
+  @Json(name = "alreadyFriends") val alreadyFriends: Boolean? = null,
+  @Json(name = "sender") val sender: UserProfileDto? = null,
+)
+
+@JsonClass(generateAdapter = true)
+data class CreateFriendInviteRequest(
+  @Json(name = "targetUserId") val targetUserId: String? = null,
+  @Json(name = "targetPhoneNumber") val targetPhoneNumber: String? = null,
+  @Json(name = "type") val type: String = "SHARE",
+)
+
+@JsonClass(generateAdapter = true)
+data class CreateFriendInviteResponse(
+  @Json(name = "success") val success: Boolean,
+  @Json(name = "inviteId") val inviteId: String? = null,
+  @Json(name = "inviteToken") val inviteToken: String? = null,
+  @Json(name = "inviteUrl") val inviteUrl: String? = null,
+  @Json(name = "deepLinkUrl") val deepLinkUrl: String? = null,
+  @Json(name = "shareMessage") val shareMessage: String? = null,
+  @Json(name = "sender") val sender: UserProfileDto? = null,
+  @Json(name = "expiresAt") val expiresAt: Long? = null,
+  @Json(name = "error") val error: String? = null,
+)
+
+@JsonClass(generateAdapter = true)
+data class FriendInviteInfoResponse(
+  @Json(name = "success") val success: Boolean,
+  @Json(name = "inviteToken") val inviteToken: String? = null,
+  @Json(name = "status") val status: String? = null,
+  @Json(name = "isExpired") val isExpired: Boolean = false,
+  @Json(name = "isAlreadyFriends") val isAlreadyFriends: Boolean = false,
+  @Json(name = "isOwner") val isOwner: Boolean = false,
+  @Json(name = "relationshipStatus") val relationshipStatus: String? = null,
+  @Json(name = "sender") val sender: UserProfileDto? = null,
+  @Json(name = "createdAt") val createdAt: Long? = null,
+  @Json(name = "expiresAt") val expiresAt: Long? = null,
+  @Json(name = "notFound") val notFound: Boolean? = null,
+  @Json(name = "message") val message: String? = null,
+  @Json(name = "error") val error: String? = null,
+)
+
+@JsonClass(generateAdapter = true)
+data class AcceptFriendInviteRequest(
+  @Json(name = "inviteToken") val inviteToken: String,
+)
+
+@JsonClass(generateAdapter = true)
+data class DeclineFriendInviteRequest(
+  @Json(name = "inviteToken") val inviteToken: String,
 )
 
 @JsonClass(generateAdapter = true)
