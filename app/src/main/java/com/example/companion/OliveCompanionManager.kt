@@ -289,12 +289,12 @@ class OliveCompanionManager private constructor() {
       facingDirection = 1f // Face right
       rotationYaw = 75f   // Turn body toward right
 
-      // Walk slowly and cutely across lower portion of screen (approx 5 seconds)
-      val totalSteps = 200
+      // Walk slowly and cutely across lower portion of screen (10 seconds)
+      val totalSteps = 400
       for (step in 1..totalSteps) {
         if (!isActive || currentState != CompanionState.SAD_WALKING) break
         walkProgress = step.toFloat() / totalSteps
-        walkCyclePhase += 0.35f
+        walkCyclePhase += 0.20f
         // Gentle vertical waddle in sync with walk cycle
         jumpOffset = -kotlin.math.abs(kotlin.math.sin(walkCyclePhase)) * 4f
         rotationRoll = kotlin.math.sin(walkCyclePhase) * 5f

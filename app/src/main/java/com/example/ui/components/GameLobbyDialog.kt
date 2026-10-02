@@ -66,6 +66,9 @@ import com.example.model.User
 import com.example.ui.theme.NaturalCardBorder
 import com.example.ui.theme.NaturalPrimary
 import com.example.ui.theme.NaturalSecondaryContainer
+import com.example.ui.theme.oliveDialogBackground
+import com.example.ui.theme.oliveGlassBackground
+import com.example.ui.theme.oliveGlassBorder
 
 /**
  * 🎮 Game Lobby & 6-Digit Code System per PRD Sections 9-13
@@ -89,7 +92,7 @@ fun CreateGameSelectionDialog(
   AlertDialog(
     onDismissRequest = onDismiss,
     shape = RoundedCornerShape(26.dp),
-    containerColor = com.example.ui.theme.DarkOliveSecondary,
+    containerColor = oliveDialogBackground(),
     modifier = modifier.testTag("create_game_selection_dialog"),
     title = {
       Row(
@@ -104,7 +107,7 @@ fun CreateGameSelectionDialog(
           )
           Text(
             text = "Generate temporary 6-digit game room",
-            style = MaterialTheme.typography.labelSmall.copy(color = Color.Gray),
+            style = MaterialTheme.typography.labelSmall.copy(color = MaterialTheme.colorScheme.onSurfaceVariant),
           )
         }
         IconButton(onClick = onDismiss) {
@@ -113,6 +116,9 @@ fun CreateGameSelectionDialog(
       }
     },
     text = {
+      val glassBg = oliveGlassBackground()
+      val glassBorder = oliveGlassBorder()
+
       Column(
         modifier = Modifier.fillMaxWidth(),
         verticalArrangement = Arrangement.spacedBy(10.dp),
@@ -120,8 +126,8 @@ fun CreateGameSelectionDialog(
         supportedGames.forEach { game ->
           Card(
             shape = RoundedCornerShape(16.dp),
-            colors = CardDefaults.cardColors(containerColor = Color(0xFFF9F9F8)),
-            border = androidx.compose.foundation.BorderStroke(1.dp, NaturalCardBorder),
+            colors = CardDefaults.cardColors(containerColor = glassBg),
+            border = androidx.compose.foundation.BorderStroke(1.dp, glassBorder),
             modifier = Modifier
               .fillMaxWidth()
               .testTag("game_choice_${game.name}"),
@@ -140,7 +146,7 @@ fun CreateGameSelectionDialog(
               Text(game.icon, fontSize = 28.sp)
               Column(modifier = Modifier.weight(1f)) {
                 Text(game.title, fontWeight = FontWeight.Bold, color = NaturalPrimary)
-                Text("${game.category} • ${game.players}", style = MaterialTheme.typography.labelSmall.copy(color = Color.Gray))
+                Text("${game.category} • ${game.players}", style = MaterialTheme.typography.labelSmall.copy(color = MaterialTheme.colorScheme.onSurfaceVariant))
               }
               Button(
                 onClick = {
@@ -183,7 +189,7 @@ fun GameLobbyDialog(
   AlertDialog(
     onDismissRequest = onDismiss,
     shape = RoundedCornerShape(26.dp),
-    containerColor = com.example.ui.theme.DarkOliveSecondary,
+    containerColor = oliveDialogBackground(),
     modifier = modifier.testTag("game_lobby_dialog"),
     title = {
       Row(
@@ -198,7 +204,7 @@ fun GameLobbyDialog(
           )
           Text(
             text = "Temporary Room (15m expiry)",
-            style = MaterialTheme.typography.labelSmall.copy(color = Color.Gray),
+            style = MaterialTheme.typography.labelSmall.copy(color = MaterialTheme.colorScheme.onSurfaceVariant),
           )
         }
         IconButton(onClick = onDismiss) {
@@ -207,6 +213,9 @@ fun GameLobbyDialog(
       }
     },
     text = {
+      val glassBg = oliveGlassBackground()
+      val glassBorder = oliveGlassBorder()
+
       Column(
         modifier = Modifier.fillMaxWidth(),
         horizontalAlignment = Alignment.CenterHorizontally,
@@ -215,7 +224,7 @@ fun GameLobbyDialog(
         // 6-digit Code Box
         Card(
           shape = RoundedCornerShape(18.dp),
-          colors = CardDefaults.cardColors(containerColor = Color(0xFFEBF5EE)),
+          colors = CardDefaults.cardColors(containerColor = glassBg),
           border = androidx.compose.foundation.BorderStroke(1.5.dp, Color(0xFF2A9D8F)),
           modifier = Modifier.fillMaxWidth(),
         ) {
@@ -287,8 +296,8 @@ fun GameLobbyDialog(
             if (player != null) {
               Card(
                 shape = RoundedCornerShape(14.dp),
-                colors = CardDefaults.cardColors(containerColor = Color(0xFFF9F9F8)),
-                border = androidx.compose.foundation.BorderStroke(1.dp, NaturalCardBorder),
+                colors = CardDefaults.cardColors(containerColor = glassBg),
+                border = androidx.compose.foundation.BorderStroke(1.dp, glassBorder),
                 modifier = Modifier.fillMaxWidth(),
               ) {
                 Row(
@@ -327,8 +336,8 @@ fun GameLobbyDialog(
             } else {
               Card(
                 shape = RoundedCornerShape(14.dp),
-                colors = CardDefaults.cardColors(containerColor = com.example.ui.theme.DarkOliveSecondary),
-                border = androidx.compose.foundation.BorderStroke(1.dp, Color(0xFFE0E0E0)),
+                colors = CardDefaults.cardColors(containerColor = glassBg.copy(alpha = 0.5f)),
+                border = androidx.compose.foundation.BorderStroke(1.dp, glassBorder.copy(alpha = 0.5f)),
                 modifier = Modifier.fillMaxWidth(),
               ) {
                 Row(
@@ -342,14 +351,14 @@ fun GameLobbyDialog(
                     modifier = Modifier
                       .size(36.dp)
                       .clip(CircleShape)
-                      .background(Color(0xFFEEEEEE)),
+                      .background(glassBorder.copy(alpha = 0.2f)),
                     contentAlignment = Alignment.Center,
                   ) {
                     Text(if (isLudo) ludoColors.getOrElse(slotIndex) { "⏳" } else "⏳", fontSize = 16.sp)
                   }
                   Text(
                     text = if (isLudo) "${ludoColors.getOrElse(slotIndex) { "" }} Waiting for Player ${slotIndex + 1} to join..." else "Waiting for friend to join with code...",
-                    style = MaterialTheme.typography.bodySmall.copy(color = Color.Gray),
+                    style = MaterialTheme.typography.bodySmall.copy(color = MaterialTheme.colorScheme.onSurfaceVariant),
                   )
                 }
               }
@@ -402,7 +411,7 @@ fun JoinGameCodeDialog(
   AlertDialog(
     onDismissRequest = onDismiss,
     shape = RoundedCornerShape(26.dp),
-    containerColor = com.example.ui.theme.DarkOliveSecondary,
+    containerColor = oliveDialogBackground(),
     modifier = modifier.testTag("join_game_code_dialog"),
     title = {
       Text(

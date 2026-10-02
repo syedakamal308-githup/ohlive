@@ -52,6 +52,7 @@ import com.example.ui.theme.NaturalPrimary
 import com.example.ui.theme.NaturalPrimaryContainer
 import com.example.ui.theme.NaturalSecondaryContainer
 import com.example.ui.theme.NaturalSurface
+import com.example.ui.theme.oliveDialogBackground
 import kotlin.random.Random
 
 @Composable
@@ -69,7 +70,7 @@ fun CreateRoomDialog(
   AlertDialog(
     onDismissRequest = onDismiss,
     shape = RoundedCornerShape(26.dp),
-    containerColor = Color.White,
+    containerColor = oliveDialogBackground(),
     title = {
       Text(
         text = "Create Room 🏠",
@@ -239,7 +240,7 @@ fun JoinRoomDialog(
   AlertDialog(
     onDismissRequest = onDismiss,
     shape = RoundedCornerShape(26.dp),
-    containerColor = Color.White,
+    containerColor = oliveDialogBackground(),
     title = {
       Text(
         text = "Join Room by PIN",

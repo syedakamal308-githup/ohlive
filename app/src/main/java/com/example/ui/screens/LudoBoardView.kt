@@ -47,6 +47,7 @@ import com.example.model.LudoBoardCoordinates
 import com.example.model.LudoColor
 import com.example.model.LudoGameState
 import com.example.model.LudoPawn
+import com.example.ui.theme.isOliveDark
 import kotlin.math.min
 
 /**
@@ -89,13 +90,20 @@ fun LudoBoardView(
     label = "scale",
   )
 
+  val isDark = isOliveDark()
+  val boardBg = if (isDark) Color(0xFF1E2B15) else Color(0xFFEEF4E8)
+  val boardBorder = if (isDark) Color(0xFF435332) else Color(0xFF587724)
+  val innerYardBg = if (isDark) Color(0xFF243218) else Color(0xFFF4F7EE)
+  val neutralCellBg = if (isDark) Color(0xFF2A381D) else Color(0xFFF8FAF2)
+  val cellBorderColor = if (isDark) Color(0xFF3E4F2B) else Color(0xFFCAD8BE)
+
   BoxWithConstraints(
     modifier = modifier
       .aspectRatio(1f)
       .shadow(12.dp, RoundedCornerShape(16.dp))
       .clip(RoundedCornerShape(16.dp))
-      .background(Color.White)
-      .border(3.dp, Color(0xFF333333), RoundedCornerShape(16.dp))
+      .background(boardBg)
+      .border(3.dp, boardBorder, RoundedCornerShape(16.dp))
       .testTag("ludo_board_view"),
   ) {
     val boardSize = min(maxWidth.value, maxHeight.value).dp
@@ -134,7 +142,7 @@ fun LudoBoardView(
         size = androidx.compose.ui.geometry.Size(cellW * 6f, cellH * 6f),
       )
 
-      // Inner white cards for Yards
+      // Inner cards for Yards (light/dark olive surface, no stark white)
       val yardInsetX = cellW * 0.8f
       val yardInsetY = cellH * 0.8f
       val innerYardW = cellW * 4.4f
@@ -142,28 +150,28 @@ fun LudoBoardView(
 
       // Red inner
       drawRoundRect(
-        color = Color.White,
+        color = innerYardBg,
         topLeft = Offset(yardInsetX, yardInsetY),
         size = androidx.compose.ui.geometry.Size(innerYardW, innerYardH),
         cornerRadius = androidx.compose.ui.geometry.CornerRadius(16f, 16f),
       )
       // Green inner
       drawRoundRect(
-        color = Color.White,
+        color = innerYardBg,
         topLeft = Offset(cellW * 9f + yardInsetX, yardInsetY),
         size = androidx.compose.ui.geometry.Size(innerYardW, innerYardH),
         cornerRadius = androidx.compose.ui.geometry.CornerRadius(16f, 16f),
       )
       // Yellow inner
       drawRoundRect(
-        color = Color.White,
+        color = innerYardBg,
         topLeft = Offset(cellW * 9f + yardInsetX, cellH * 9f + yardInsetY),
         size = androidx.compose.ui.geometry.Size(innerYardW, innerYardH),
         cornerRadius = androidx.compose.ui.geometry.CornerRadius(16f, 16f),
       )
       // Blue inner
       drawRoundRect(
-        color = Color.White,
+        color = innerYardBg,
         topLeft = Offset(yardInsetX, cellH * 9f + yardInsetY),
         size = androidx.compose.ui.geometry.Size(innerYardW, innerYardH),
         cornerRadius = androidx.compose.ui.geometry.CornerRadius(16f, 16f),
@@ -195,7 +203,7 @@ fun LudoBoardView(
             // Blue start cell (13, 6) & Blue home path (9..13, 7)
             r == 13 && c == 6 -> Color(0xFF42A5F5)
             c == 7 && r in 9..13 -> Color(0xFF42A5F5)
-            else -> Color(0xFFFFFDF8)
+            else -> neutralCellBg
           }
 
           drawRect(
@@ -206,7 +214,7 @@ fun LudoBoardView(
 
           // Cell border
           drawRect(
-            color = Color(0xFF555555),
+            color = cellBorderColor,
             topLeft = Offset(left, top),
             size = androidx.compose.ui.geometry.Size(cellW, cellH),
             style = Stroke(width = 1.2f),

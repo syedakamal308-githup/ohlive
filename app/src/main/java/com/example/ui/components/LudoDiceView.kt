@@ -43,6 +43,7 @@ import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import com.example.ui.theme.oliveGlassBackground
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
@@ -106,7 +107,7 @@ fun LudoDiceView(
 
   Card(
     shape = RoundedCornerShape(20.dp),
-    colors = CardDefaults.cardColors(containerColor = Color.White),
+    colors = CardDefaults.cardColors(containerColor = oliveGlassBackground()),
     border = androidx.compose.foundation.BorderStroke(2.dp, currentColor.primaryColor.copy(alpha = 0.6f)),
     elevation = CardDefaults.cardElevation(defaultElevation = 6.dp),
     modifier = modifier.fillMaxWidth(),

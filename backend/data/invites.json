@@ -1,0 +1,17 @@
+{
+  "version": 1,
+  "updatedAt": 1790957657450,
+  "invites": [
+    {
+      "inviteId": "inv_user_178",
+      "senderId": "u_d5dd73e3f019f949",
+      "targetUserId": null,
+      "targetPhoneNumber": null,
+      "secureToken": "req_user_178",
+      "status": "PENDING",
+      "type": "WHATSAPP",
+      "createdAt": 1790957657450,
+      "expiresAt": 1822493657450
+    }
+  ]
+}

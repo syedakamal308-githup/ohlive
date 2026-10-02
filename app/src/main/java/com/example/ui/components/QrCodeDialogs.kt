@@ -62,6 +62,8 @@ import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import com.example.model.Room
 import com.example.model.User
+import com.example.ui.theme.DarkOliveSecondary
+import com.example.ui.theme.isOliveDark
 import com.example.ui.theme.NaturalCardBorder
 import com.example.ui.theme.NaturalOnBackground
 import com.example.ui.theme.NaturalOnPrimary
@@ -81,14 +83,16 @@ fun StylizedQrCanvas(
   modifier: Modifier = Modifier,
   tintColor: Color = NaturalPrimary,
 ) {
+  val isDark = isOliveDark()
+  val qrBackground = if (isDark) Color(0xFF243218) else Color(0xFFF4F7EE)
   Canvas(modifier = modifier) {
     val canvasSize = size.minDimension
     val gridSize = 21 // Standard Version 1 QR matrix is 21x21
     val cellSize = canvasSize / gridSize
 
-    // Background white canvas
+    // Background canvas
     drawRoundRect(
-      color = Color.White,
+      color = qrBackground,
       cornerRadius = CornerRadius(16f, 16f),
       size = Size(canvasSize, canvasSize),
     )
@@ -100,9 +104,9 @@ fun StylizedQrCanvas(
         topLeft = Offset(startX * cellSize, startY * cellSize),
         size = Size(7 * cellSize, 7 * cellSize),
       )
-      // Inner 5x5 white space
+      // Inner 5x5 space
       drawRect(
-        color = Color.White,
+        color = qrBackground,
         topLeft = Offset((startX + 1) * cellSize, (startY + 1) * cellSize),
         size = Size(5 * cellSize, 5 * cellSize),
       )
@@ -227,12 +231,13 @@ fun QrScannerDialog(
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(20.dp),
       ) {
+        val reticleColor = NaturalPrimary
         Box(
           modifier = Modifier
             .size(260.dp)
             .clip(RoundedCornerShape(24.dp))
             .background(Color(0xFF1E2318))
-            .border(2.dp, NaturalPrimary, RoundedCornerShape(24.dp)),
+            .border(2.dp, reticleColor, RoundedCornerShape(24.dp)),
           contentAlignment = Alignment.Center,
         ) {
           // Scanner Reticle & Simulated Camera View
@@ -243,17 +248,17 @@ fun QrScannerDialog(
 
             // 4 Reticle Corners
             // Top-Left
-            drawLine(NaturalPrimary, Offset(16f, 16f), Offset(16f + cornerLen, 16f), strokeW)
-            drawLine(NaturalPrimary, Offset(16f, 16f), Offset(16f, 16f + cornerLen), strokeW)
+            drawLine(reticleColor, Offset(16f, 16f), Offset(16f + cornerLen, 16f), strokeW)
+            drawLine(reticleColor, Offset(16f, 16f), Offset(16f, 16f + cornerLen), strokeW)
             // Top-Right
-            drawLine(NaturalPrimary, Offset(size.width - 16f, 16f), Offset(size.width - 16f - cornerLen, 16f), strokeW)
-            drawLine(NaturalPrimary, Offset(size.width - 16f, 16f), Offset(size.width - 16f, 16f + cornerLen), strokeW)
+            drawLine(reticleColor, Offset(size.width - 16f, 16f), Offset(size.width - 16f - cornerLen, 16f), strokeW)
+            drawLine(reticleColor, Offset(size.width - 16f, 16f), Offset(size.width - 16f, 16f + cornerLen), strokeW)
             // Bottom-Left
-            drawLine(NaturalPrimary, Offset(16f, size.height - 16f), Offset(16f + cornerLen, size.height - 16f), strokeW)
-            drawLine(NaturalPrimary, Offset(16f, size.height - 16f), Offset(16f, size.height - 16f - cornerLen), strokeW)
+            drawLine(reticleColor, Offset(16f, size.height - 16f), Offset(16f + cornerLen, size.height - 16f), strokeW)
+            drawLine(reticleColor, Offset(16f, size.height - 16f), Offset(16f, size.height - 16f - cornerLen), strokeW)
             // Bottom-Right
-            drawLine(NaturalPrimary, Offset(size.width - 16f, size.height - 16f), Offset(size.width - 16f - cornerLen, size.height - 16f), strokeW)
-            drawLine(NaturalPrimary, Offset(size.width - 16f, size.height - 16f), Offset(size.width - 16f, size.height - 16f - cornerLen), strokeW)
+            drawLine(reticleColor, Offset(size.width - 16f, size.height - 16f), Offset(size.width - 16f - cornerLen, size.height - 16f), strokeW)
+            drawLine(reticleColor, Offset(size.width - 16f, size.height - 16f), Offset(size.width - 16f, size.height - 16f - cornerLen), strokeW)
 
             // Scanning Laser Line
             val laserY = size.height * scanPosition
@@ -297,7 +302,7 @@ fun MyQrCodeDialog(
   AlertDialog(
     onDismissRequest = onDismiss,
     shape = RoundedCornerShape(28.dp),
-    containerColor = Color.White,
+    containerColor = DarkOliveSecondary,
     title = {
       Column(
         modifier = Modifier.fillMaxWidth(),
@@ -403,7 +408,7 @@ fun RoomQrCodeDialog(
   AlertDialog(
     onDismissRequest = onDismiss,
     shape = RoundedCornerShape(28.dp),
-    containerColor = Color.White,
+    containerColor = DarkOliveSecondary,
     title = {
       Column(
         modifier = Modifier.fillMaxWidth(),

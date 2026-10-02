@@ -42,13 +42,15 @@ import androidx.compose.ui.unit.sp
 @Composable
 fun OliveCompanionOverlay(
   manager: OliveCompanionManager = OliveCompanionManager.getInstance(),
+  onOpenAiStudio: (() -> Unit)? = null,
   modifier: Modifier = Modifier,
 ) {
   if (!manager.settings.isEnabled) return
 
   BoxWithConstraints(modifier = modifier.fillMaxSize()) {
     val screenWidth = maxWidth
-    val characterSize = 96.dp
+    // Reduced character size by ~20% (from 77.dp to 62.dp) for optimal proportions and zero UI obstruction
+    val characterSize = 62.dp
 
     // Calculate dynamic X position: Left default (16.dp), or walking towards Right side
     val minX = 16.dp
@@ -122,6 +124,7 @@ fun OliveCompanionOverlay(
   if (manager.isAiChatOpen) {
     OliveAiChatDialog(
       onDismiss = { manager.closeAiChat() },
+      onOpenAiStudio = onOpenAiStudio,
     )
   }
 }

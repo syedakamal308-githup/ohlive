@@ -1,3 +1,4 @@
+[Database] Loaded 1 user records from persistent storage.
 ====================================================
 Olive Secure SMS OTP Backend running on port 5001
 Provider configured: NO
@@ -6,4 +7,3 @@ Note: Required environment variables in backend/.env:
   - TWILIO_AUTH_TOKEN
   - TWILIO_VERIFY_SERVICE_SID
 ====================================================
-[User Registration] User registered successfully: u_d5dd73e3f019f949 (Ali, +923001234567)

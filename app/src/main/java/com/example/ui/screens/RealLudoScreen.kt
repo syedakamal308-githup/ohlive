@@ -69,6 +69,10 @@ import com.example.ui.components.LudoDiceView
 import com.example.ui.theme.DarkOliveAccent
 import com.example.ui.theme.NaturalCardBorder
 import com.example.ui.theme.NaturalPrimary
+import com.example.ui.theme.oliveDialogBackground
+import com.example.ui.theme.oliveGlassBackground
+import com.example.ui.theme.oliveGlassBorder
+import com.example.ui.theme.isOliveDark
 
 /**
  * Complete, Production-Ready Real 4-Player Ludo Game Screen.
@@ -163,11 +167,13 @@ fun RealLudoScreen(
   }
 
   val scrollState = rememberScrollState()
+  val ludoGlassBg = oliveGlassBackground()
+  val ludoGlassBorder = oliveGlassBorder()
 
   Column(
     modifier = Modifier
       .fillMaxSize()
-      .background(Color(0xFFF7F8F3)) // Warm Olive background
+      .background(MaterialTheme.colorScheme.background)
       .verticalScroll(scrollState)
       .padding(16.dp),
     horizontalAlignment = Alignment.CenterHorizontally,
@@ -204,7 +210,7 @@ fun RealLudoScreen(
           Text(
             text = if (isOnlineRoom) "Room Code: $effectiveRoomCode" else "Pass & Play (Local)",
             style = MaterialTheme.typography.labelSmall.copy(
-              color = Color.DarkGray,
+              color = MaterialTheme.colorScheme.onSurfaceVariant,
               fontWeight = FontWeight.SemiBold,
               fontFamily = if (isOnlineRoom) FontFamily.Monospace else FontFamily.Default,
             ),
@@ -233,7 +239,7 @@ fun RealLudoScreen(
     if (synchronizedState.lastCaptureMessage != null) {
       Card(
         shape = RoundedCornerShape(12.dp),
-        colors = CardDefaults.cardColors(containerColor = Color(0xFFFFEBEE)),
+        colors = CardDefaults.cardColors(containerColor = Color(0xFFFFEBEE).copy(alpha = 0.9f)),
         border = androidx.compose.foundation.BorderStroke(1.dp, Color(0xFFEF5350)),
         modifier = Modifier.fillMaxWidth(),
       ) {
@@ -255,15 +261,15 @@ fun RealLudoScreen(
     } else {
       Card(
         shape = RoundedCornerShape(12.dp),
-        colors = CardDefaults.cardColors(containerColor = Color.White),
-        border = androidx.compose.foundation.BorderStroke(1.dp, NaturalCardBorder),
+        colors = CardDefaults.cardColors(containerColor = ludoGlassBg),
+        border = androidx.compose.foundation.BorderStroke(1.dp, ludoGlassBorder),
         modifier = Modifier.fillMaxWidth(),
       ) {
         Text(
           text = synchronizedState.statusMessage,
           style = MaterialTheme.typography.bodySmall.copy(
             fontWeight = FontWeight.Medium,
-            color = Color.DarkGray,
+            color = MaterialTheme.colorScheme.onSurface,
             textAlign = TextAlign.Center,
           ),
           modifier = Modifier
@@ -316,8 +322,8 @@ fun RealLudoScreen(
       listOf("🎲", "🔥", "👏", "😱", "🎉").forEach { emoji ->
         Card(
           shape = CircleShape,
-          colors = CardDefaults.cardColors(containerColor = Color.White),
-          border = androidx.compose.foundation.BorderStroke(1.dp, NaturalCardBorder),
+          colors = CardDefaults.cardColors(containerColor = ludoGlassBg),
+          border = androidx.compose.foundation.BorderStroke(1.dp, ludoGlassBorder),
           modifier = Modifier
             .size(42.dp)
             .clickable { onSendReaction(emoji) },
@@ -336,7 +342,7 @@ fun RealLudoScreen(
     AlertDialog(
       onDismissRequest = { /* Require button click */ },
       shape = RoundedCornerShape(26.dp),
-      containerColor = Color.White,
+      containerColor = oliveDialogBackground(),
       title = {
         Column(
           modifier = Modifier.fillMaxWidth(),
@@ -363,14 +369,14 @@ fun RealLudoScreen(
             text = "Congratulations! All 4 gotiyan reached HOME.",
             style = MaterialTheme.typography.bodyMedium.copy(
               fontWeight = FontWeight.SemiBold,
-              color = Color.DarkGray,
+              color = MaterialTheme.colorScheme.onSurface,
               textAlign = TextAlign.Center,
             ),
           )
           Text(
             text = "Clean match completed without bots or auto-moves.",
             style = MaterialTheme.typography.labelSmall.copy(
-              color = Color.Gray,
+              color = MaterialTheme.colorScheme.onSurfaceVariant,
               textAlign = TextAlign.Center,
             ),
           )
@@ -415,6 +421,8 @@ fun LudoPlayerStatusPanel(
   } else {
     listOf(LudoColor.RED, LudoColor.YELLOW)
   }
+  val glassBg = oliveGlassBackground()
+  val glassBorder = oliveGlassBorder()
 
   Row(
     modifier = modifier.fillMaxWidth(),
@@ -429,11 +437,11 @@ fun LudoPlayerStatusPanel(
       Card(
         shape = RoundedCornerShape(12.dp),
         colors = CardDefaults.cardColors(
-          containerColor = if (isTurn) color.lightColor else Color.White,
+          containerColor = if (isTurn) color.lightColor else glassBg,
         ),
         border = androidx.compose.foundation.BorderStroke(
           width = if (isTurn) 2.dp else 1.dp,
-          color = if (isTurn) color.primaryColor else NaturalCardBorder,
+          color = if (isTurn) color.primaryColor else glassBorder,
         ),
         modifier = Modifier
           .weight(1f)
@@ -460,7 +468,7 @@ fun LudoPlayerStatusPanel(
               text = displayName,
               style = MaterialTheme.typography.labelSmall.copy(
                 fontWeight = if (isTurn) FontWeight.Bold else FontWeight.Medium,
-                color = if (isTurn) color.darkColor else Color.DarkGray,
+                color = if (isTurn) color.darkColor else MaterialTheme.colorScheme.onSurface,
               ),
               maxLines = 1,
             )

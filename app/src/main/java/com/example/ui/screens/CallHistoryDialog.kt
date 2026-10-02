@@ -52,6 +52,9 @@ import com.example.model.CallSessionStatus
 import com.example.model.CallType
 import com.example.model.RelationshipLevel
 import com.example.model.User
+import com.example.ui.theme.DarkOliveSecondary
+import com.example.ui.theme.DarkOliveSurfaceVariantStatic
+import com.example.ui.theme.isOliveDark
 import com.example.ui.theme.NaturalCardBorder
 import com.example.ui.theme.NaturalOnSurfaceVariant
 import com.example.ui.theme.NaturalPrimary
@@ -77,7 +80,7 @@ fun CallHistoryDialog(
   AlertDialog(
     onDismissRequest = onDismiss,
     shape = RoundedCornerShape(24.dp),
-    containerColor = Color.White,
+    containerColor = DarkOliveSecondary,
     title = {
       Row(
         verticalAlignment = Alignment.CenterVertically,
@@ -163,7 +166,9 @@ fun CallHistoryCard(
 
   Card(
     shape = RoundedCornerShape(14.dp),
-    colors = CardDefaults.cardColors(containerColor = Color.White),
+    colors = CardDefaults.cardColors(
+      containerColor = if (isOliveDark()) DarkOliveSurfaceVariantStatic else Color(0xFFF7FAF2).copy(alpha = 0.90f),
+    ),
     border = androidx.compose.foundation.BorderStroke(1.dp, NaturalCardBorder),
     modifier = modifier.fillMaxWidth(),
   ) {

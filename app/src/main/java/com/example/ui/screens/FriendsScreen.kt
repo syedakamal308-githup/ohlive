@@ -856,7 +856,7 @@ fun FriendsScreen(
           item {
             Card(
               shape = RoundedCornerShape(16.dp),
-              colors = CardDefaults.cardColors(containerColor = Color.White),
+              colors = CardDefaults.cardColors(containerColor = DarkOliveSecondary),
               border = androidx.compose.foundation.BorderStroke(1.dp, NaturalCardBorder),
               modifier = Modifier.fillMaxWidth(),
             ) {

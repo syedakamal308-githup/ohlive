@@ -95,6 +95,14 @@ class MainActivity : ComponentActivity() {
       val companionManager = remember { com.example.companion.OliveCompanionManager.getInstance() }
 
       MyApplicationTheme(darkTheme = uiState.isDarkTheme) {
+        val isDark = uiState.isDarkTheme
+        androidx.compose.runtime.SideEffect {
+          val window = this@MainActivity.window
+          val insetsController = androidx.core.view.WindowCompat.getInsetsController(window, window.decorView)
+          insetsController.isAppearanceLightStatusBars = !isDark
+          insetsController.isAppearanceLightNavigationBars = !isDark
+        }
+
         Box(
           modifier = Modifier
             .fillMaxSize()
@@ -122,7 +130,10 @@ class MainActivity : ComponentActivity() {
             uiState.incomingCallSession == null &&
             !(uiState.activeGameRoom != null && uiState.activeGameType != null)
           ) {
-            OliveCompanionOverlay(manager = companionManager)
+            OliveCompanionOverlay(
+              manager = companionManager,
+              onOpenAiStudio = { viewModel.openAiStudio() },
+            )
           }
         }
       }
@@ -189,6 +200,15 @@ fun OliveApp(
   if (!uiState.isLoggedIn) {
     LoginAndAuthScreen(
       onLoginSuccess = { user, session -> viewModel.handleLoginSuccess(user, session) },
+    )
+  } else if (uiState.isAiStudioOpen) {
+    // 🌟 Fullscreen OLIVE AI Studio (All 9 Gemini & Lyria Features)
+    com.example.ui.screens.OliveAiStudioScreen(
+      onBack = { viewModel.closeAiStudio() },
+      onShareToChat = {
+        viewModel.closeAiStudio()
+        viewModel.selectTab(OliveTab.CHATS)
+      },
     )
   } else if (uiState.activeLiveRoom != null) {
     // Fullscreen view when inside a live audio/discussion room
@@ -284,6 +304,7 @@ fun OliveApp(
           hasUnreadNotifications = uiState.notifications.any { it.isUnread },
           onSettingsClick = { viewModel.selectTab(OliveTab.PROFILE) },
           onSearchClick = { viewModel.selectTab(OliveTab.FRIENDS) },
+          onAiStudioClick = { viewModel.openAiStudio() },
           onEcoClick = { viewModel.setEcoDialogOpen(true) },
           onNotificationsClick = { viewModel.setNotificationsSheetOpen(true) },
         )
@@ -397,6 +418,7 @@ fun OliveApp(
               },
               sessionToken = viewModel.getSessionToken(),
               onOpenUserSearch = { viewModel.setUserSearchDialogOpen(true) },
+              onOpenAiStudio = { viewModel.openAiStudio() },
             )
           }
         }

@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Eco
 import androidx.compose.material.icons.filled.Notifications
 import androidx.compose.material.icons.filled.Search
@@ -44,6 +45,7 @@ fun OliveTopAppBar(
   hasUnreadNotifications: Boolean = true,
   onSettingsClick: (() -> Unit)? = null,
   onSearchClick: (() -> Unit)? = null,
+  onAiStudioClick: (() -> Unit)? = null,
   onEcoClick: () -> Unit = {},
   onNotificationsClick: () -> Unit = {},
   modifier: Modifier = Modifier,
@@ -109,6 +111,22 @@ fun OliveTopAppBar(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(2.dp),
       ) {
+        if (onAiStudioClick != null) {
+          IconButton(
+            onClick = onAiStudioClick,
+            modifier = Modifier
+              .size(44.dp)
+              .testTag("top_app_bar_ai_studio_button"),
+          ) {
+            Icon(
+              imageVector = Icons.Filled.AutoAwesome,
+              contentDescription = "Olive AI Studio",
+              tint = DarkOlivePrimary,
+              modifier = Modifier.size(24.dp),
+            )
+          }
+        }
+
         if (onSearchClick != null) {
           IconButton(
             onClick = onSearchClick,

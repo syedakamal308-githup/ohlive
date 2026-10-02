@@ -64,6 +64,7 @@ import coil.request.ImageRequest
 import com.example.model.LoungeNotification
 import com.example.model.RelationshipLevel
 import com.example.model.User
+import com.example.ui.theme.DarkOliveSecondary
 import com.example.ui.theme.OliveError
 import com.example.ui.theme.OliveOnPrimary
 import com.example.ui.theme.OliveOnSurface
@@ -246,7 +247,7 @@ fun UserDetailDialog(
     AlertDialog(
       onDismissRequest = { showBlockConfirmation = false },
       shape = RoundedCornerShape(20.dp),
-      containerColor = Color.White,
+      containerColor = DarkOliveSecondary,
       title = { Text("Block ${user.name}?", fontWeight = FontWeight.Bold, color = Color(0xFFBA1A1A)) },
       text = {
         Text("They won't be able to find you, send friend requests, message you, or see your profile. Existing friendship will be severed.")
@@ -275,7 +276,7 @@ fun UserDetailDialog(
     AlertDialog(
       onDismissRequest = { showRemoveConfirmation = false },
       shape = RoundedCornerShape(20.dp),
-      containerColor = Color.White,
+      containerColor = DarkOliveSecondary,
       title = { Text("Remove Friend?", fontWeight = FontWeight.Bold, color = Color(0xFFBA1A1A)) },
       text = {
         Text("Are you sure you want to remove ${user.name} from your friends list?")

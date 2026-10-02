@@ -2406,7 +2406,7 @@ fun AuthRegistrationSuccessView(
       // Profile Summary Card
       Card(
         shape = RoundedCornerShape(22.dp),
-        colors = CardDefaults.cardColors(containerColor = Color.White),
+        colors = CardDefaults.cardColors(containerColor = DarkOliveSecondary),
         border = androidx.compose.foundation.BorderStroke(1.dp, NaturalCardBorder),
         modifier = Modifier.fillMaxWidth(),
       ) {
@@ -2569,7 +2569,7 @@ fun AuthAccountNotFoundView(
         onClick = onTryAnotherNumber,
         shape = RoundedCornerShape(16.dp),
         border = androidx.compose.foundation.BorderStroke(1.dp, NaturalCardBorder),
-        colors = ButtonDefaults.outlinedButtonColors(containerColor = Color.White),
+        colors = ButtonDefaults.outlinedButtonColors(containerColor = DarkOliveSecondary),
         modifier = Modifier
           .fillMaxWidth()
           .height(54.dp)
@@ -2976,7 +2976,7 @@ fun AuthCompleteProfileStepView(
           onClick = { showCountryDropdown = true },
           shape = RoundedCornerShape(14.dp),
           border = androidx.compose.foundation.BorderStroke(1.dp, NaturalCardBorder),
-          colors = ButtonDefaults.outlinedButtonColors(containerColor = Color.White),
+          colors = ButtonDefaults.outlinedButtonColors(containerColor = DarkOliveSecondary),
           modifier = Modifier
             .fillMaxWidth()
             .height(54.dp)
@@ -3199,7 +3199,7 @@ fun FirebaseDiagnosticsDialog(
   AlertDialog(
     onDismissRequest = onDismiss,
     shape = RoundedCornerShape(24.dp),
-    containerColor = Color.White,
+    containerColor = DarkOliveSecondary,
     title = {
       Row(
         verticalAlignment = Alignment.CenterVertically,

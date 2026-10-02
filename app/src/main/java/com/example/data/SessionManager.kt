@@ -249,6 +249,15 @@ class SessionManager(context: Context) {
     Log.i("OLIVE_INVITE", "Cleared pending friend invite token")
   }
 
+  fun saveThemePreference(isDark: Boolean) {
+    prefs.edit().putBoolean(KEY_DARK_THEME, isDark).apply()
+    Log.i("OLIVE_THEME", "Saved theme preference: isDark=$isDark")
+  }
+
+  fun getThemePreference(default: Boolean = false): Boolean {
+    return prefs.getBoolean(KEY_DARK_THEME, default)
+  }
+
   companion object {
     private const val KEY_AUTH_TOKEN = "session_auth_token"
     private const val KEY_USER_ID = "session_user_id"
@@ -261,5 +270,6 @@ class SessionManager(context: Context) {
     private const val KEY_IS_REGISTERED = "session_is_registered"
     private const val KEY_ALL_REGISTERED_USERS = "session_all_registered_users"
     private const val KEY_PENDING_FRIEND_INVITE_TOKEN = "session_pending_friend_invite_token"
+    private const val KEY_DARK_THEME = "session_dark_theme_pref"
   }
 }

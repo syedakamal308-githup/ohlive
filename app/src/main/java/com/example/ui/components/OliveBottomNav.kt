@@ -126,7 +126,8 @@ fun OliveBottomNav(
               imageVector = if (isSelected) tab.activeIcon else tab.inactiveIcon,
               contentDescription = tab.title,
               tint = if (isSelected) com.example.ui.theme.DarkOlivePrimary
-              else com.example.ui.theme.DarkOliveTextSecondary.copy(alpha = 0.5f),
+              else if (com.example.ui.theme.isOliveDark()) com.example.ui.theme.DarkOliveTextSecondary.copy(alpha = 0.65f)
+              else Color(0xFF4A5A38),
               modifier = Modifier.size(24.dp),
             )
           }
@@ -139,7 +140,8 @@ fun OliveBottomNav(
             fontWeight = if (isSelected) FontWeight.Black else FontWeight.Bold,
             letterSpacing = 1.2.sp,
             color = if (isSelected) com.example.ui.theme.DarkOlivePrimary
-            else com.example.ui.theme.DarkOliveTextSecondary.copy(alpha = 0.5f),
+            else if (com.example.ui.theme.isOliveDark()) com.example.ui.theme.DarkOliveTextSecondary.copy(alpha = 0.65f)
+            else Color(0xFF4A5A38),
           )
         }
       }

@@ -34,6 +34,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AddPhotoAlternate
 import androidx.compose.material.icons.filled.ArrowDropDown
+import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Block
 import androidx.compose.material.icons.filled.Casino
 import androidx.compose.material.icons.filled.Check
@@ -131,6 +132,7 @@ fun ProfileScreen(
   onUpdateProfileReal: (name: String, username: String, bio: String, country: String, avatarUrl: String, callback: (Result<User>) -> Unit) -> Unit = { _, _, _, _, _, _ -> },
   sessionToken: String? = null,
   onOpenUserSearch: () -> Unit = {},
+  onOpenAiStudio: (() -> Unit)? = null,
   modifier: Modifier = Modifier,
 ) {
   var showAvatarPicker by remember { mutableStateOf(false) }
@@ -571,6 +573,77 @@ fun ProfileScreen(
                 }
               }
             }
+          }
+        }
+      }
+    }
+
+    // 🌟 OLIVE AI STUDIO (9 Gemini & Lyria Features)
+    item {
+      Text(
+        text = "OLIVE AI CREATIVE STUDIO",
+        style = MaterialTheme.typography.labelSmall.copy(
+          fontWeight = FontWeight.Bold,
+          letterSpacing = 1.2.sp,
+          color = NaturalPrimary,
+        ),
+      )
+    }
+
+    item {
+      Card(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(22.dp),
+        colors = CardDefaults.cardColors(containerColor = com.example.ui.theme.DarkOliveSecondary),
+        border = androidx.compose.foundation.BorderStroke(1.dp, NaturalCardBorder),
+      ) {
+        Column(
+          modifier = Modifier.padding(16.dp),
+          verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+          Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+          ) {
+            Row(
+              verticalAlignment = Alignment.CenterVertically,
+              horizontalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+              Surface(
+                shape = CircleShape,
+                color = Color(0x338BA742),
+                modifier = Modifier.size(40.dp),
+              ) {
+                Box(contentAlignment = Alignment.Center) {
+                  Icon(Icons.Filled.AutoAwesome, contentDescription = null, tint = Color(0xFFA5C34A), modifier = Modifier.size(22.dp))
+                }
+              }
+              Column {
+                Text(
+                  "Gemini & Lyria AI Hub",
+                  fontWeight = FontWeight.Bold,
+                  fontSize = 14.sp,
+                  color = Color(0xFFF1F4E8),
+                )
+                Text(
+                  "Music, Images, Video, Live Voice & Grounding",
+                  fontSize = 11.sp,
+                  color = Color(0xFFBAC7A7),
+                )
+              }
+            }
+          }
+
+          Button(
+            onClick = { onOpenAiStudio?.invoke() },
+            modifier = Modifier.fillMaxWidth().height(44.dp),
+            shape = RoundedCornerShape(12.dp),
+            colors = ButtonDefaults.buttonColors(containerColor = NaturalPrimary, contentColor = NaturalOnPrimary),
+          ) {
+            Icon(Icons.Filled.AutoAwesome, contentDescription = null, modifier = Modifier.size(16.dp))
+            Spacer(modifier = Modifier.width(6.dp))
+            Text("Open OLIVE AI Studio 🌟", fontWeight = FontWeight.Bold, fontSize = 13.sp)
           }
         }
       }

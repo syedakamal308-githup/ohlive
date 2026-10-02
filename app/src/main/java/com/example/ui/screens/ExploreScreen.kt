@@ -58,6 +58,8 @@ import coil.compose.AsyncImage
 import coil.request.ImageRequest
 import com.example.model.Room
 import com.example.model.User
+import com.example.ui.theme.DarkOliveSecondary
+import com.example.ui.theme.DarkOliveSurfaceVariant
 import com.example.ui.theme.NaturalCardBorder
 import com.example.ui.theme.NaturalOnBackground
 import com.example.ui.theme.NaturalOnSurfaceVariant
@@ -155,8 +157,8 @@ fun ExploreScreen(
         },
         shape = RoundedCornerShape(22.dp),
         colors = OutlinedTextFieldDefaults.colors(
-          focusedContainerColor = Color.White,
-          unfocusedContainerColor = Color.White,
+          focusedContainerColor = DarkOliveSurfaceVariant,
+          unfocusedContainerColor = DarkOliveSurfaceVariant,
           focusedBorderColor = NaturalPrimary,
           unfocusedBorderColor = NaturalCardBorder,
         ),
@@ -188,7 +190,7 @@ fun ExploreScreen(
             colors = FilterChipDefaults.filterChipColors(
               selectedContainerColor = NaturalPrimary,
               selectedLabelColor = Color.White,
-              containerColor = Color.White,
+              containerColor = DarkOliveSecondary,
               labelColor = NaturalOnSurfaceVariant,
             ),
             border = FilterChipDefaults.filterChipBorder(
@@ -299,7 +301,7 @@ fun ExploreRoomCard(
       .testTag("explore_room_card_${room.id}"),
     shape = RoundedCornerShape(28.dp),
     colors = CardDefaults.cardColors(
-      containerColor = Color.White,
+      containerColor = DarkOliveSecondary,
     ),
   ) {
     Column(
@@ -450,7 +452,7 @@ fun CreatorRow(
       ),
     shape = RoundedCornerShape(24.dp),
     colors = CardDefaults.cardColors(
-      containerColor = Color.White,
+      containerColor = DarkOliveSecondary,
     ),
   ) {
     Row(

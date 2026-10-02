@@ -195,7 +195,7 @@ fun LiveRoomScreen(
         ),
       shape = RoundedCornerShape(28.dp),
       colors = CardDefaults.cardColors(
-        containerColor = Color.White,
+        containerColor = DarkOliveSecondary,
       ),
     ) {
       Column(
@@ -456,7 +456,7 @@ fun LiveRoomScreen(
             .shadow(2.dp, CircleShape, ambientColor = Color(0x105C612D))
             .border(1.dp, NaturalCardBorder, CircleShape)
             .clip(CircleShape)
-            .background(Color.White)
+            .background(DarkOliveSecondary)
             .clickable {
               recentReaction = emoji
             },
@@ -476,7 +476,7 @@ fun LiveRoomScreen(
           color = NaturalCardBorder,
           shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
         ),
-      color = Color.White,
+      color = DarkOliveSecondary,
       shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
       shadowElevation = 8.dp,
     ) {

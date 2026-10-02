@@ -76,6 +76,13 @@ import com.example.ui.theme.NaturalPrimary
 import com.example.ui.theme.NaturalPrimaryContainer
 import com.example.ui.theme.NaturalSecondaryContainer
 import com.example.ui.theme.NaturalSurface
+import com.example.ui.theme.isOliveDark
+import com.example.ui.theme.oliveCardBackground
+import com.example.ui.theme.oliveCardBorder
+import com.example.ui.theme.oliveDialogBackground
+import com.example.ui.theme.oliveGlassBackground
+import com.example.ui.theme.oliveGlassBorder
+import com.example.ui.theme.oliveGlassShadow
 import kotlinx.coroutines.delay
 import kotlin.random.Random
 
@@ -255,13 +262,17 @@ fun GameHeroCard(
   icon: String,
   onPlayClick: () -> Unit,
 ) {
+  val glassBg = oliveGlassBackground()
+  val glassBorder = oliveGlassBorder()
+  val glassShadow = oliveGlassShadow()
+
   Card(
     modifier = Modifier
       .fillMaxWidth()
-      .shadow(4.dp, RoundedCornerShape(22.dp), ambientColor = NaturalPrimary.copy(alpha = 0.12f)),
+      .shadow(6.dp, RoundedCornerShape(22.dp), spotColor = glassShadow, ambientColor = glassShadow),
     shape = RoundedCornerShape(22.dp),
-    colors = CardDefaults.cardColors(containerColor = Color.White),
-    border = androidx.compose.foundation.BorderStroke(1.dp, NaturalCardBorder),
+    colors = CardDefaults.cardColors(containerColor = glassBg),
+    border = androidx.compose.foundation.BorderStroke(1.2.dp, glassBorder),
   ) {
     Column(
       modifier = Modifier.padding(20.dp),
@@ -278,7 +289,8 @@ fun GameHeroCard(
         ) {
           Surface(
             shape = CircleShape,
-            color = NaturalPrimaryContainer,
+            color = MaterialTheme.colorScheme.primaryContainer,
+            border = androidx.compose.foundation.BorderStroke(1.dp, glassBorder),
             modifier = Modifier.size(44.dp),
           ) {
             Box(contentAlignment = Alignment.Center) {
@@ -302,7 +314,8 @@ fun GameHeroCard(
 
         Surface(
           shape = RoundedCornerShape(percent = 50),
-          color = NaturalSecondaryContainer,
+          color = MaterialTheme.colorScheme.secondaryContainer,
+          border = androidx.compose.foundation.BorderStroke(1.dp, glassBorder),
           modifier = Modifier.padding(2.dp),
         ) {
           Text(
@@ -349,13 +362,17 @@ fun GameCompactCard(
   modifier: Modifier = Modifier,
   onPlayClick: () -> Unit,
 ) {
+  val glassBg = oliveGlassBackground()
+  val glassBorder = oliveGlassBorder()
+  val glassShadow = oliveGlassShadow()
+
   Card(
     modifier = modifier
       .clickable { onPlayClick() }
-      .shadow(3.dp, RoundedCornerShape(18.dp), ambientColor = NaturalPrimary.copy(alpha = 0.10f)),
+      .shadow(4.dp, RoundedCornerShape(18.dp), spotColor = glassShadow, ambientColor = glassShadow),
     shape = RoundedCornerShape(18.dp),
-    colors = CardDefaults.cardColors(containerColor = Color.White),
-    border = androidx.compose.foundation.BorderStroke(1.dp, NaturalCardBorder),
+    colors = CardDefaults.cardColors(containerColor = glassBg),
+    border = androidx.compose.foundation.BorderStroke(1.2.dp, glassBorder),
   ) {
     Column(
       modifier = Modifier.padding(16.dp),
@@ -498,12 +515,14 @@ fun PlayableSnakeGame(
     AnimatedVisibility(visible = lastReaction != null) {
       Surface(
         shape = CircleShape,
-        color = Color.White,
+        color = oliveGlassBackground(),
+        border = androidx.compose.foundation.BorderStroke(1.dp, oliveGlassBorder()),
         shadowElevation = 2.dp,
         modifier = Modifier.padding(4.dp),
       ) {
         Text(
           text = "Opponent: $lastReaction",
+          color = MaterialTheme.colorScheme.onSurface,
           modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp),
           style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
         )
@@ -638,10 +657,13 @@ fun PlayableSnakeGame(
       horizontalArrangement = Arrangement.Center,
       verticalAlignment = Alignment.CenterVertically,
     ) {
+      val glassBg = oliveGlassBackground()
+      val glassBorder = oliveGlassBorder()
       listOf("😂", "❤️", "😭", "😡", "🔥", "👏").forEach { emoji ->
         Surface(
           shape = CircleShape,
-          color = Color.White,
+          color = glassBg,
+          border = androidx.compose.foundation.BorderStroke(1.dp, glassBorder),
           modifier = Modifier
             .padding(horizontal = 4.dp)
             .clickable {
@@ -791,6 +813,9 @@ fun PlayableChessGame(
     }
 
     // Player Cards & Clocks
+    val chessGlassBg = oliveGlassBackground()
+    val chessGlassBorder = oliveGlassBorder()
+
     Row(
       modifier = Modifier.fillMaxWidth(),
       horizontalArrangement = Arrangement.SpaceBetween,
@@ -798,8 +823,8 @@ fun PlayableChessGame(
       // Opponent (Black)
       Surface(
         shape = RoundedCornerShape(12.dp),
-        color = if (!isWhiteTurn) NaturalPrimaryContainer else Color.White,
-        border = androidx.compose.foundation.BorderStroke(1.dp, NaturalCardBorder),
+        color = if (!isWhiteTurn) NaturalPrimaryContainer else chessGlassBg,
+        border = androidx.compose.foundation.BorderStroke(1.dp, chessGlassBorder),
         modifier = Modifier.weight(1f).padding(end = 4.dp),
       ) {
         Row(
@@ -808,12 +833,13 @@ fun PlayableChessGame(
           horizontalArrangement = Arrangement.SpaceBetween,
         ) {
           Column {
-            Text("♚ $opponentName", fontWeight = FontWeight.Bold, fontSize = 13.sp)
+            Text("♚ $opponentName", fontWeight = FontWeight.Bold, fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurface)
             Text(
               "${timerSecondsBlack / 60}:${(timerSecondsBlack % 60).toString().padStart(2, '0')}",
               fontFamily = FontFamily.Monospace,
               fontWeight = FontWeight.Black,
               fontSize = 14.sp,
+              color = MaterialTheme.colorScheme.onSurface,
             )
           }
           quickReactionOpponent?.let { Text(it, fontSize = 20.sp) }
@@ -823,8 +849,8 @@ fun PlayableChessGame(
       // You (White)
       Surface(
         shape = RoundedCornerShape(12.dp),
-        color = if (isWhiteTurn) NaturalPrimaryContainer else Color.White,
-        border = androidx.compose.foundation.BorderStroke(1.dp, NaturalCardBorder),
+        color = if (isWhiteTurn) NaturalPrimaryContainer else chessGlassBg,
+        border = androidx.compose.foundation.BorderStroke(1.dp, chessGlassBorder),
         modifier = Modifier.weight(1f).padding(start = 4.dp),
       ) {
         Row(
@@ -833,12 +859,13 @@ fun PlayableChessGame(
           horizontalArrangement = Arrangement.SpaceBetween,
         ) {
           Column {
-            Text("♔ You (White)", fontWeight = FontWeight.Bold, fontSize = 13.sp)
+            Text("♔ You (White)", fontWeight = FontWeight.Bold, fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurface)
             Text(
               "${timerSecondsWhite / 60}:${(timerSecondsWhite % 60).toString().padStart(2, '0')}",
               fontFamily = FontFamily.Monospace,
               fontWeight = FontWeight.Black,
               fontSize = 14.sp,
+              color = MaterialTheme.colorScheme.onSurface,
             )
           }
         }
@@ -934,10 +961,13 @@ fun PlayableChessGame(
       horizontalArrangement = Arrangement.Center,
       verticalAlignment = Alignment.CenterVertically,
     ) {
+      val chessEmojiBg = oliveGlassBackground()
+      val chessEmojiBorder = oliveGlassBorder()
       listOf("😂", "❤️", "😭", "😡", "🔥", "👏").forEach { emoji ->
         Surface(
           shape = CircleShape,
-          color = Color.White,
+          color = chessEmojiBg,
+          border = androidx.compose.foundation.BorderStroke(1.dp, chessEmojiBorder),
           modifier = Modifier
             .padding(horizontal = 4.dp)
             .clickable {
@@ -955,7 +985,7 @@ fun PlayableChessGame(
       AlertDialog(
         onDismissRequest = { gameOverDialog = null },
         shape = RoundedCornerShape(24.dp),
-        containerColor = Color.White,
+        containerColor = oliveDialogBackground(),
         title = {
           Text(
             text = "Game Finished",

@@ -157,6 +157,7 @@ data class OliveUiState(
   val incomingCallSession: ActiveCallSession? = null,
   val callHistory: List<CallHistoryItem> = emptyList(),
   val isCallHistoryOpen: Boolean = false,
+  val isAiStudioOpen: Boolean = false,
 )
 
 class OliveViewModel : ViewModel() {
@@ -227,6 +228,8 @@ class OliveViewModel : ViewModel() {
 
   fun initializeSession(manager: SessionManager) {
     sessionManager = manager
+    val savedTheme = manager.getThemePreference(default = true)
+    _uiState.update { it.copy(isDarkTheme = savedTheme) }
     val persistentUsers = manager.getAllRegisteredUsers()
     RealBackendRepository.initPersistentRegistry(persistentUsers)
     viewModelScope.launch {
@@ -1579,6 +1582,7 @@ class OliveViewModel : ViewModel() {
   }
 
   fun toggleTheme(isDark: Boolean) {
+    sessionManager?.saveThemePreference(isDark)
     _uiState.update { it.copy(isDarkTheme = isDark) }
   }
 
@@ -2015,5 +2019,16 @@ class OliveViewModel : ViewModel() {
         snackbarMessage = "Contacts synced with verified accounts. 🔄",
       )
     }
+  }
+
+  // ==========================================
+  // 🌟 OLIVE AI Studio (All 9 Gemini & Lyria Features)
+  // ==========================================
+  fun openAiStudio() {
+    _uiState.update { it.copy(isAiStudioOpen = true) }
+  }
+
+  fun closeAiStudio() {
+    _uiState.update { it.copy(isAiStudioOpen = false) }
   }
 }

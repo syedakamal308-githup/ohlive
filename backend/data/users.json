@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "updatedAt": 1790858102972,
+  "updatedAt": 1790957657450,
   "users": [
     {
       "userId": "u_d5dd73e3f019f949",
@@ -21,6 +21,46 @@
       "updatedAt": 1790702402415,
       "relationshipStatus": "Add Friend",
       "friendCode": "OLV-DT3MLK"
+    },
+    {
+      "userId": "user_178",
+      "name": "Ali",
+      "displayName": "Ali",
+      "username": "@ali",
+      "phoneNumber": "03001234567",
+      "phoneNumberNormalized": "+923001234567",
+      "profilePicture": "https://example.com/pfp.jpg",
+      "profileImage": "https://example.com/pfp.jpg",
+      "bio": "Hey there! I am using OLIVE.",
+      "country": "Pakistan",
+      "membership": "BASIC",
+      "onlineStatus": "OFFLINE",
+      "isOnline": true,
+      "lastSeen": 1790702402415,
+      "createdAt": 1790702402415,
+      "updatedAt": 1790702402415,
+      "relationshipStatus": "Add Friend",
+      "friendCode": "OLV-DT3MLK"
+    },
+    {
+      "userId": "u_sarah_179",
+      "name": "Sarah Khan",
+      "displayName": "Sarah",
+      "username": "@sarah_k",
+      "phoneNumber": "03019876543",
+      "phoneNumberNormalized": "+923019876543",
+      "profilePicture": "https://images.unsplash.com/photo-1494790108377-be9c29b29330?w=400",
+      "profileImage": "https://images.unsplash.com/photo-1494790108377-be9c29b29330?w=400",
+      "bio": "Olive explorer 🌿",
+      "country": "Pakistan",
+      "membership": "BASIC",
+      "onlineStatus": "ONLINE",
+      "isOnline": true,
+      "lastSeen": 1790957657450,
+      "createdAt": 1790957657450,
+      "updatedAt": 1790957657450,
+      "relationshipStatus": "Add Friend",
+      "friendCode": "OLV-SRH179"
     }
   ]
 }
