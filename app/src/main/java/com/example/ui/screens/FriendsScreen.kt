@@ -97,6 +97,7 @@ import com.example.model.User
 import com.example.ui.theme.NaturalCardBorder
 import com.example.ui.theme.NaturalOnBackground
 import com.example.ui.theme.NaturalOnPrimary
+import com.example.ui.theme.DarkOliveSecondary
 import com.example.ui.theme.NaturalOnSurfaceVariant
 import com.example.ui.theme.NaturalPrimary
 import com.example.ui.theme.NaturalPrimaryContainer

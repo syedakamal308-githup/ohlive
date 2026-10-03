@@ -69,6 +69,7 @@ import coil.compose.AsyncImage
 import coil.request.ImageRequest
 import com.example.model.Room
 import com.example.model.User
+import com.example.ui.theme.DarkOliveSecondary
 import com.example.ui.theme.NaturalCardBorder
 import com.example.ui.theme.NaturalOnBackground
 import com.example.ui.theme.NaturalOnSurfaceVariant

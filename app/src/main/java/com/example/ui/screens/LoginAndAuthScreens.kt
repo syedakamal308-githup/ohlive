@@ -118,6 +118,7 @@ import com.example.model.CompleteRegistrationResult
 import com.example.model.OtpRequestResult
 import com.example.model.User
 import com.example.model.VerifyOtpResult
+import com.example.ui.theme.DarkOliveSecondary
 import com.example.ui.theme.NaturalBackground
 import com.example.ui.theme.NaturalCardBorder
 import com.example.ui.theme.NaturalOnBackground
