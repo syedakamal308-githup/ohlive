@@ -339,8 +339,8 @@ object ContactsManager {
    * Opens the Android native share sheet for general OLIVE invitation.
    */
   fun openGeneralInviteShare(context: Context, customInviteLink: String? = null) {
-    val realLink = customInviteLink ?: com.example.data.api.BackendConfig.buildFriendInviteLink("general")
-    val inviteMessage = "💚 You've been invited to connect with me on OLIVE!\n\nI want to add you as a friend on OLIVE.\n\n[Open OLIVE & Accept Friend Request]\n$realLink"
+    val realLink = customInviteLink ?: com.example.data.api.BackendConfig.buildFriendJoinLink("general")
+    val inviteMessage = "Hey! Join me on Olive! Click here to connect: $realLink"
     val shareIntent = Intent(Intent.ACTION_SEND).apply {
       type = "text/plain"
       putExtra(Intent.EXTRA_SUBJECT, "Join me on OLIVE")
@@ -368,8 +368,9 @@ object ContactsManager {
     customInviteLink: String? = null,
   ): Pair<Boolean, com.example.model.InvitationRecord?> {
     val invitationId = UUID.randomUUID().toString().take(8)
-    val realLink = customInviteLink ?: com.example.data.api.BackendConfig.buildFriendInviteLink("req_${inviterUserId.take(8)}")
-    val inviteMessage = "💚 You've been invited to connect with me on OLIVE!\n\nI want to add you as a friend on OLIVE.\n\n[Open OLIVE & Accept Friend Request]\n$realLink"
+    val realLink = customInviteLink ?: com.example.data.api.BackendConfig.buildFriendJoinLink(inviterUserId.ifBlank { "req_$invitationId" })
+    val code = inviterUserId.ifBlank { "OLV-$invitationId" }
+    val inviteMessage = "Hey! Join me on Olive using my invite code: $code or click here to connect: $realLink"
 
     val record = com.example.model.InvitationRecord(
       id = invitationId,

@@ -147,26 +147,39 @@ class MainActivity : ComponentActivity() {
   }
 
   /**
-   * Processes incoming friend request deep links & web app links (PRD Section 4 & 5).
+   * Processes incoming friend request deep links & web app links (PRD Section 3 & 4).
    * Supports:
    * - olive://friend-request/<token>
+   * - olive://join?id=<id> or olive://join/<id>
    * - olive://friend/<token>
    * - https://.../friend-request/<token>
+   * - https://.../join?id=<id> or https://.../join/<id>
    */
   private fun handleIncomingIntent(intent: Intent?) {
     val uri = intent?.data ?: return
     android.util.Log.i("OLIVE_DEEP_LINK", "Incoming intent URI: $uri")
     val pathSegments = uri.pathSegments
     val token = when {
+      !uri.getQueryParameter("id").isNullOrBlank() -> {
+        uri.getQueryParameter("id")
+      }
       !uri.getQueryParameter("token").isNullOrBlank() -> {
         uri.getQueryParameter("token")
       }
+      !uri.getQueryParameter("code").isNullOrBlank() -> {
+        uri.getQueryParameter("code")
+      }
       uri.scheme.equals("olive", ignoreCase = true) &&
-        (uri.host.equals("friend-request", ignoreCase = true) || uri.host.equals("friend", ignoreCase = true)) -> {
+        (uri.host.equals("friend-request", ignoreCase = true) ||
+         uri.host.equals("friend", ignoreCase = true) ||
+         uri.host.equals("join", ignoreCase = true)) -> {
         pathSegments.firstOrNull() ?: uri.lastPathSegment
       }
       uri.path?.contains("/friend-request/", ignoreCase = true) == true -> {
         pathSegments.lastOrNull()
+      }
+      uri.path?.contains("/join", ignoreCase = true) == true -> {
+        uri.getQueryParameter("id") ?: pathSegments.lastOrNull()
       }
       uri.path?.contains("/friend/", ignoreCase = true) == true -> {
         pathSegments.lastOrNull()

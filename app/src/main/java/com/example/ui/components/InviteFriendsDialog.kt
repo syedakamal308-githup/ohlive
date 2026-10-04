@@ -53,6 +53,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.example.data.api.ApiClient
 import com.example.data.api.BackendConfig
 import com.example.data.api.ExternalSmsAuthRepository
 import com.example.model.User
@@ -104,22 +105,23 @@ fun InviteFriendsDialog(
         )
         if (result.isSuccess) {
           val data = result.getOrNull()
-          inviteUrl = data?.inviteUrl ?: BackendConfig.buildFriendInviteLink(data?.inviteToken ?: currentUser.friendCode)
-          shareMessage = data?.shareMessage ?: "💚 You've been invited to connect with me on OLIVE!\n\n${currentUser.name} wants to add you as a friend on OLIVE.\n\n[Open OLIVE & Accept Friend Request]\n$inviteUrl"
+          val code = currentUser.friendCode.ifBlank { currentUser.id }
+          inviteUrl = data?.inviteUrl ?: BackendConfig.buildFriendJoinLink(data?.inviteToken ?: code)
+          shareMessage = ApiClient.WhatsAppInviteHelper.formatInviteMessage(currentUser.name, code, inviteUrl)
         } else {
-          val fallbackToken = "req_${currentUser.id.take(8)}"
-          inviteUrl = BackendConfig.buildFriendInviteLink(fallbackToken)
-          shareMessage = "💚 You've been invited to connect with me on OLIVE!\n\n${currentUser.name} wants to add you as a friend on OLIVE.\n\n[Open OLIVE & Accept Friend Request]\n$inviteUrl"
+          val fallbackToken = currentUser.friendCode.ifBlank { currentUser.id }
+          inviteUrl = BackendConfig.buildFriendJoinLink(fallbackToken)
+          shareMessage = ApiClient.WhatsAppInviteHelper.formatInviteMessage(currentUser.name, fallbackToken, inviteUrl)
         }
       } else {
-        val fallbackToken = "req_${currentUser.id.take(8)}"
-        inviteUrl = BackendConfig.buildFriendInviteLink(fallbackToken)
-        shareMessage = "💚 You've been invited to connect with me on OLIVE!\n\n${currentUser.name} wants to add you as a friend on OLIVE.\n\n[Open OLIVE & Accept Friend Request]\n$inviteUrl"
+        val fallbackToken = currentUser.friendCode.ifBlank { currentUser.id }
+        inviteUrl = BackendConfig.buildFriendJoinLink(fallbackToken)
+        shareMessage = ApiClient.WhatsAppInviteHelper.formatInviteMessage(currentUser.name, fallbackToken, inviteUrl)
       }
     } catch (e: Exception) {
-      val fallbackToken = "req_${currentUser.id.take(8)}"
-      inviteUrl = BackendConfig.buildFriendInviteLink(fallbackToken)
-      shareMessage = "💚 You've been invited to connect with me on OLIVE!\n\n${currentUser.name} wants to add you as a friend on OLIVE.\n\n[Open OLIVE & Accept Friend Request]\n$inviteUrl"
+      val fallbackToken = currentUser.friendCode.ifBlank { currentUser.id }
+      inviteUrl = BackendConfig.buildFriendJoinLink(fallbackToken)
+      shareMessage = ApiClient.WhatsAppInviteHelper.formatInviteMessage(currentUser.name, fallbackToken, inviteUrl)
     } finally {
       isLoadingToken = false
     }
@@ -237,22 +239,13 @@ fun InviteFriendsDialog(
           // 1. WhatsApp Share Option (PRD Section 1 & 10)
           Button(
             onClick = {
-              val msg = shareMessage ?: "Connect with me on OLIVE: ${inviteUrl ?: ""}"
-              try {
-                val sendIntent = Intent(Intent.ACTION_SEND).apply {
-                  type = "text/plain"
-                  setPackage("com.whatsapp")
-                  putExtra(Intent.EXTRA_TEXT, msg)
-                }
-                context.startActivity(sendIntent)
-              } catch (e: Exception) {
-                // Fallback to chooser
-                val genericIntent = Intent(Intent.ACTION_SEND).apply {
-                  type = "text/plain"
-                  putExtra(Intent.EXTRA_TEXT, msg)
-                }
-                context.startActivity(Intent.createChooser(genericIntent, "Share Friend Request via"))
-              }
+              val code = inviteCode.ifBlank { currentUser.friendCode.ifBlank { currentUser.id } }
+              ApiClient.WhatsAppInviteHelper.shareToWhatsApp(
+                context = context,
+                userName = currentUser.name,
+                inviteCode = code,
+                customInviteUrl = inviteUrl,
+              )
             },
             shape = RoundedCornerShape(14.dp),
             colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF25D366)),

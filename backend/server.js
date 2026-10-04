@@ -2317,6 +2317,19 @@ app.get('/friend-request/:token', (req, res) => {
 });
 
 /**
+ * GET /join and GET /join/:id
+ * Universal join endpoint supporting query parameters (?id=... or ?code=...)
+ * and path parameters (/join/:id), redirecting to the verified landing page.
+ */
+app.get(['/join', '/join/:id'], (req, res) => {
+  const token = req.params.id || req.query.id || req.query.code || req.query.token || req.query.user_id || '';
+  if (token) {
+    return res.redirect(`/friend-request/${encodeURIComponent(token)}`);
+  }
+  return res.redirect('/');
+});
+
+/**
  * POST /api/friends/regenerate-code
  * Generates a new unique Friend Code for authenticated user (PRD Section 8)
  */

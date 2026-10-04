@@ -19,8 +19,9 @@ object BackendConfig {
   private const val PREFS_NAME = "olive_backend_config"
   private const val KEY_CUSTOM_URL = "custom_backend_url"
 
-  // Centralized API Base URL constant and getter
-  const val DEFAULT_API_BASE_URL = "http://10.0.2.2:5001/api/"
+  // Centralized API Base URL constant and getter pointing to the live cloud backend
+  const val CLOUD_API_BASE_URL = "https://ais-dev-u5kt3b234ljcu7q23osp53-230157807518.asia-southeast1.run.app/api/"
+  const val DEFAULT_API_BASE_URL = CLOUD_API_BASE_URL
 
   // Authoritative deep-link & web URL base for Friend Invites (PRD Section 2, 4, 22)
   // Centralized web domain; never uses broken olivechat.app
@@ -37,7 +38,13 @@ object BackendConfig {
     }
 
   fun buildFriendInviteLink(token: String): String = "$FRIEND_INVITE_BASE_URL/friend-request/$token"
+  fun buildFriendJoinLink(userIdOrCode: String): String = "$FRIEND_INVITE_BASE_URL/join?id=$userIdOrCode"
   fun buildFriendDeepLink(token: String): String = "olive://friend-request/$token"
+  fun buildJoinDeepLink(userIdOrCode: String): String = "olive://join?id=$userIdOrCode"
+
+  fun formatWhatsAppInviteMessage(userName: String, inviteCode: String, inviteUrl: String): String {
+    return "Hey! Join me on Olive using my invite code: $inviteCode or click here to connect: $inviteUrl"
+  }
 
   // Alias for centralized API_BASE_URL access across the project
   val API_BASE_URL: String
