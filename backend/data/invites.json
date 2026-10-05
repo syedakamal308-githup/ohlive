@@ -1,17 +1,44 @@
 {
   "version": 1,
-  "updatedAt": 1790957657450,
+  "updatedAt": 1791219797702,
   "invites": [
     {
-      "inviteId": "inv_user_178",
-      "senderId": "u_d5dd73e3f019f949",
+      "inviteId": "inv_muu7qqwm_834140de",
+      "senderId": "u_1044a442d8168f60",
       "targetUserId": null,
       "targetPhoneNumber": null,
-      "secureToken": "req_user_178",
+      "receiverPhoneHash": null,
+      "secureToken": "olv_c000e63f46153ee04d32d332ff5edb74",
       "status": "PENDING",
       "type": "WHATSAPP",
-      "createdAt": 1790957657450,
-      "expiresAt": 1822493657450
+      "createdAt": 1791142070710,
+      "expiresAt": 1793734070710
+    },
+    {
+      "inviteId": "inv_muu7qvl9_89078fd3",
+      "senderId": "u_1044a442d8168f60",
+      "targetUserId": null,
+      "targetPhoneNumber": null,
+      "receiverPhoneHash": null,
+      "secureToken": "olv_5859e638352ee4a3ca0af5a07a61c12f",
+      "status": "PENDING",
+      "type": "WHATSAPP",
+      "createdAt": 1791142076781,
+      "expiresAt": 1793734076781
+    },
+    {
+      "inviteId": "inv_muvi0j1x_23e6676c",
+      "senderId": "u_1044a442d8168f60",
+      "targetUserId": null,
+      "targetPhoneNumber": null,
+      "receiverPhoneHash": null,
+      "secureToken": "olv_bbd5a1d0c91da92d3cfd603448e6069d",
+      "status": "ACCEPTED",
+      "type": "WHATSAPP",
+      "createdAt": 1791219789429,
+      "expiresAt": 1793811789429,
+      "acceptedBy": "u_63f7f8c085955cb3",
+      "acceptedAt": 1791219797702
     }
   ]
 }

@@ -4,6 +4,7 @@ const dotenv = require('dotenv');
 const crypto = require('crypto');
 const fs = require('fs');
 const path = require('path');
+const geminiService = require('./geminiService');
 
 // Load environment variables before any provider initialization
 // Searches backend/.env, project root .env, or current working directory
@@ -19,6 +20,7 @@ const DATA_DIR = path.join(__dirname, 'data');
 const USERS_FILE = path.join(DATA_DIR, 'users.json');
 const FRIENDS_FILE = path.join(DATA_DIR, 'friends.json');
 const INVITES_FILE = path.join(DATA_DIR, 'invites.json');
+const SESSIONS_FILE = path.join(DATA_DIR, 'sessions.json');
 const UPLOADS_DIR = path.join(__dirname, 'uploads');
 const AVATARS_DIR = path.join(UPLOADS_DIR, 'avatars');
 
@@ -255,89 +257,42 @@ function saveUsersToDisk() {
 loadUsersFromDisk();
 loadFriendsFromDisk();
 loadInvitesFromDisk();
+loadSessionsFromDisk();
 
-// Initialize default accounts and guarantee req_user_178 is an active pending invite
-(function initializeDefaultAccountsAndInvites() {
-  let primaryUser = usersMap.get('u_d5dd73e3f019f949');
-  if (!primaryUser) {
-    primaryUser = {
-      userId: 'u_d5dd73e3f019f949',
-      name: 'Ali',
-      displayName: 'Ali',
-      username: '@ali',
-      phoneNumber: '03001234567',
-      phoneNumberNormalized: '+923001234567',
-      profilePicture: 'https://images.unsplash.com/photo-1534528741775-53994a69daeb?w=400',
-      profileImage: 'https://images.unsplash.com/photo-1534528741775-53994a69daeb?w=400',
-      bio: 'Hey there! I am using OLIVE.',
-      country: 'Pakistan',
-      membership: 'PRO',
-      onlineStatus: 'ONLINE',
-      isOnline: true,
-      lastSeen: Date.now(),
-      createdAt: Date.now(),
-      updatedAt: Date.now(),
-      relationshipStatus: 'Add Friend',
-      friendCode: 'OLV-DT3MLK',
-    };
-    usersMap.set(primaryUser.userId, primaryUser);
-    phoneIndex.set(primaryUser.phoneNumberNormalized, primaryUser.userId);
-    friendCodeIndex.set(primaryUser.friendCode.toUpperCase(), primaryUser.userId);
-    usernameIndex.set(primaryUser.username.toLowerCase(), primaryUser.userId);
-    saveUsersToDisk();
+function loadSessionsFromDisk() {
+  try {
+    if (fs.existsSync(SESSIONS_FILE)) {
+      const data = fs.readFileSync(SESSIONS_FILE, 'utf8');
+      const parsed = JSON.parse(data);
+      if (Array.isArray(parsed.sessions)) {
+        const now = Date.now();
+        parsed.sessions.forEach(s => {
+          if (s.sessionToken && s.userId && (!s.expiresAt || s.expiresAt > now)) {
+            activeSessions.set(s.sessionToken, s);
+          }
+        });
+        console.log(`[Sessions DB] Restored ${activeSessions.size} active sessions from disk.`);
+      }
+    }
+  } catch (e) {
+    console.error('[Sessions DB] Error loading sessions from disk:', e);
   }
+}
 
-  // Ensure user_178 alias is recognized
-  if (!usersMap.has('user_178')) {
-    usersMap.set('user_178', { ...primaryUser, userId: 'user_178' });
+function saveSessionsToDisk() {
+  try {
+    const sessions = Array.from(activeSessions.entries()).map(([sessionToken, s]) => ({
+      sessionToken,
+      ...s
+    }));
+    fs.writeFileSync(SESSIONS_FILE, JSON.stringify({ version: 1, updatedAt: Date.now(), sessions }, null, 2), 'utf8');
+  } catch (e) {
+    console.error('[Sessions DB] Error saving sessions to disk:', e);
   }
+}
 
-  // Ensure second recipient account Sarah Khan exists for multi-account acceptance verification
-  if (!phoneIndex.has('+923019876543')) {
-    const sarahUser = {
-      userId: 'u_sarah_179',
-      name: 'Sarah Khan',
-      displayName: 'Sarah',
-      username: '@sarah_k',
-      phoneNumber: '03019876543',
-      phoneNumberNormalized: '+923019876543',
-      profilePicture: 'https://images.unsplash.com/photo-1494790108377-be9c29b29330?w=400',
-      profileImage: 'https://images.unsplash.com/photo-1494790108377-be9c29b29330?w=400',
-      bio: 'Olive explorer 🌿',
-      country: 'Pakistan',
-      membership: 'BASIC',
-      onlineStatus: 'ONLINE',
-      isOnline: true,
-      lastSeen: Date.now(),
-      createdAt: Date.now(),
-      updatedAt: Date.now(),
-      relationshipStatus: 'Add Friend',
-      friendCode: 'OLV-SRH179',
-    };
-    usersMap.set(sarahUser.userId, sarahUser);
-    phoneIndex.set(sarahUser.phoneNumberNormalized, sarahUser.userId);
-    friendCodeIndex.set(sarahUser.friendCode.toUpperCase(), sarahUser.userId);
-    usernameIndex.set(sarahUser.username.toLowerCase(), sarahUser.userId);
-    saveUsersToDisk();
-  }
-
-  // Always register req_user_178 as a valid pending invitation
-  if (!invitesMap.has('req_user_178')) {
-    invitesMap.set('req_user_178', {
-      inviteId: 'inv_user_178',
-      senderId: primaryUser.userId,
-      targetUserId: null,
-      targetPhoneNumber: null,
-      secureToken: 'req_user_178',
-      status: 'PENDING',
-      type: 'WHATSAPP',
-      createdAt: Date.now(),
-      expiresAt: Date.now() + (365 * 24 * 60 * 60 * 1000),
-    });
-    saveInvitesToDisk();
-    console.log('[Invites DB] Initialized req_user_178 invitation for ' + primaryUser.displayName);
-  }
-})();
+// NOTE: Bot and demo accounts (Ali, Ali, Sarah) permanently removed per Rule 2.
+// Only authentic registered user accounts exist in this database.
 
 /**
  * Sweeper: marks users as OFFLINE if no heartbeat in 2 minutes
@@ -511,12 +466,77 @@ app.get(['/api/health', '/health'], (req, res) => {
   const config = getSmsProviderConfig();
   res.json({
     success: true,
-    service: 'OLIVE SMS Authentication',
+    service: 'OLIVE SMS Authentication & AI Backend',
     status: 'running',
     smsProvider: 'Twilio Verify',
     providerConfigured: config.isConfigured,
+    geminiConfigured: geminiService.isConfigured(),
     timestamp: new Date().toISOString(),
   });
+});
+
+/**
+ * GET /api/gemini/status
+ * Check Gemini API integration status without exposing secret key
+ */
+app.get('/api/gemini/status', (req, res) => {
+  const configured = geminiService.isConfigured();
+  return res.json({
+    success: true,
+    configured,
+    primaryModel: geminiService.PRIMARY_MODEL,
+    fallbackModel: geminiService.FALLBACK_MODEL,
+    message: configured
+      ? 'Google AI Studio Gemini API is securely configured on backend.'
+      : 'GEMINI_API_KEY environment variable is not configured.',
+  });
+});
+
+/**
+ * POST /api/gemini/test
+ * Lightweight backend test of the Gemini API
+ */
+app.post('/api/gemini/test', async (req, res) => {
+  try {
+    const testResult = await geminiService.testConnection();
+    return res.status(testResult.success ? 200 : 503).json(testResult);
+  } catch (err) {
+    return res.status(500).json({
+      success: false,
+      configured: geminiService.isConfigured(),
+      error: 'Failed to test Gemini connection.',
+    });
+  }
+});
+
+/**
+ * POST /api/gemini/generate
+ * Dedicated endpoint for AI features (e.g. smart suggestions, translation)
+ * Never intercepts or replaces real user-to-user chat
+ */
+app.post('/api/gemini/generate', async (req, res) => {
+  try {
+    const { prompt, systemInstruction, model, maxTokens, temperature } = req.body || {};
+    if (!prompt || typeof prompt !== 'string' || !prompt.trim()) {
+      return res.status(400).json({ success: false, error: 'Prompt text is required.' });
+    }
+
+    const result = await geminiService.generateContent({
+      prompt,
+      systemInstruction,
+      model,
+      maxTokens,
+      temperature,
+    });
+
+    return res.status(result.statusCode || 200).json(result);
+  } catch (err) {
+    console.error('[Gemini Generate] Error:', err);
+    return res.status(500).json({
+      success: false,
+      error: 'Server error generating AI content.',
+    });
+  }
 });
 
 /**
@@ -1437,7 +1457,7 @@ app.get('/api/users/registered', (req, res) => {
  */
 app.get('/api/users/by-phone', (req, res) => {
   try {
-    const rawPhone = (req.query.phone || '').toString().trim();
+    const rawPhone = (req.query.phone || req.query.phoneNumber || '').toString().trim();
     if (!rawPhone || rawPhone.length < 5) {
       return res.status(400).json({ success: false, error: 'Valid phone number is required.' });
     }
@@ -1588,7 +1608,8 @@ app.post('/api/friends/create-invite', authenticateToken, (req, res) => {
 
     // Determine authoritative web / app link base URL
     const host = req.headers['host'] || `10.0.2.2:${PORT}`;
-    const protocol = req.headers['x-forwarded-proto'] || (req.secure ? 'https' : (host.includes('run.app') ? 'https' : req.protocol));
+    const isHttps = req.secure || host.includes('run.app') || host.includes('onrender.com') || host.includes('railway.app') || (req.headers['x-forwarded-proto'] === 'https');
+    const protocol = isHttps ? 'https' : (req.headers['x-forwarded-proto'] || req.protocol || 'http');
     const baseUrl = (process.env.FRIEND_INVITE_BASE_URL || `${protocol}://${host}`).replace(/\/api\/?$/, '');
 
     const inviteUrl = `${baseUrl}/friend-request/${secureToken}`;
@@ -1657,12 +1678,7 @@ function resolveSenderFromToken(rawToken) {
     }
   }
 
-  // 6. req_user_178 or user_178 fallback to primary user
-  if (token === 'req_user_178' || clean === 'user_178' || clean.includes('178')) {
-    const defaultSender = usersMap.get('u_d5dd73e3f019f949') || usersMap.get('user_178') || usersMap.values().next().value;
-    if (defaultSender) return { sender: defaultSender, invite: null };
-  }
-
+  // No fake or bot fallbacks: invalid/unknown tokens return null
   return null;
 }
 
@@ -1985,20 +2001,23 @@ app.get('/friend-request/:token', (req, res) => {
     const invite = resolved?.invite || null;
 
     const isValid = !!sender;
-    const senderName = sender ? sender.displayName : 'OLIVE User';
+    const senderName = sender ? (sender.displayName || sender.name) : 'OLIVE User';
     const senderUsername = sender ? (sender.username || '') : '';
     const senderAvatar = sender?.profileImage || sender?.profilePicture || 'https://images.unsplash.com/photo-1534528741775-53994a69daeb?w=400';
     const senderBio = sender?.bio || 'Let\'s connect on OLIVE!';
     const deepLink = `olive://friend-request/${encodeURIComponent(rawToken)}`;
+
+    const pageTitle = isValid ? `OLIVE — Friend Request from ${senderName}` : 'OLIVE — Invitation Not Found';
+    const ogDescription = isValid ? `${senderName} wants to add you as a friend on OLIVE. Tap to accept!` : 'This friend invitation link has expired or is invalid.';
 
     const html = `<!DOCTYPE html>
 <html lang="en">
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>OLIVE — Friend Request from ${senderName}</title>
-  <meta property="og:title" content="OLIVE — Friend Request from ${senderName}">
-  <meta property="og:description" content="${senderName} wants to add you as a friend on OLIVE. Tap to accept!">
+  <title>${pageTitle}</title>
+  <meta property="og:title" content="${pageTitle}">
+  <meta property="og:description" content="${ogDescription}">
   <meta property="og:image" content="${senderAvatar}">
   <link rel="icon" href="https://raw.githubusercontent.com/google/material-design-icons/master/png/social/person_add/materialicons/48dp/2x/baseline_person_add_white_48dp.png">
   <style>

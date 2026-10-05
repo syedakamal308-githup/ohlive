@@ -58,6 +58,9 @@ import com.example.data.api.BackendConfig
 import com.example.data.api.ExternalSmsAuthRepository
 import com.example.model.User
 import com.example.ui.theme.DarkOliveSecondary
+import com.example.ui.theme.DarkOliveText
+import com.example.ui.theme.DarkOliveTextSecondary
+import com.example.ui.theme.DarkOliveSurfaceVariant
 import com.example.ui.theme.NaturalCardBorder
 import com.example.ui.theme.NaturalOnPrimary
 import com.example.ui.theme.NaturalPrimary
@@ -130,7 +133,7 @@ fun InviteFriendsDialog(
   AlertDialog(
     onDismissRequest = onDismiss,
     shape = RoundedCornerShape(26.dp),
-    containerColor = Color(0xF21C2612), // Dark olive translucent glass
+    containerColor = DarkOliveSecondary,
     modifier = modifier.testTag("invite_friends_dialog"),
     title = {
       Row(
@@ -148,17 +151,17 @@ fun InviteFriendsDialog(
               text = "Send Friend Request",
               style = MaterialTheme.typography.titleMedium.copy(
                 fontWeight = FontWeight.Bold,
-                color = Color(0xFFF1F4E8),
+                color = DarkOliveText,
               ),
             )
           }
           Text(
             text = "Share your official OLIVE connect link",
-            style = MaterialTheme.typography.labelSmall.copy(color = Color(0xFFBAC7A7)),
+            style = MaterialTheme.typography.labelSmall.copy(color = DarkOliveTextSecondary),
           )
         }
         IconButton(onClick = onDismiss, modifier = Modifier.size(32.dp)) {
-          Icon(Icons.Filled.Close, contentDescription = "Close", tint = Color(0xFFBAC7A7))
+          Icon(Icons.Filled.Close, contentDescription = "Close", tint = DarkOliveTextSecondary)
         }
       }
     },
@@ -170,7 +173,7 @@ fun InviteFriendsDialog(
         // Friend Code & Link Preview Card
         Card(
           shape = RoundedCornerShape(16.dp),
-          colors = CardDefaults.cardColors(containerColor = DarkOliveSecondary),
+          colors = CardDefaults.cardColors(containerColor = DarkOliveSurfaceVariant),
           border = BorderStroke(1.dp, NaturalCardBorder),
           modifier = Modifier.fillMaxWidth(),
         ) {
@@ -184,7 +187,7 @@ fun InviteFriendsDialog(
             Text(
               text = "YOUR PERSONAL FRIEND CODE",
               style = MaterialTheme.typography.labelSmall.copy(
-                color = Color(0xFFBAC7A7),
+                color = DarkOliveTextSecondary,
                 fontWeight = FontWeight.Bold,
               ),
             )
@@ -193,20 +196,21 @@ fun InviteFriendsDialog(
               style = MaterialTheme.typography.headlineSmall.copy(
                 fontFamily = FontFamily.Monospace,
                 fontWeight = FontWeight.ExtraBold,
-                color = Color(0xFFA5C34A),
+                color = NaturalPrimary,
                 letterSpacing = 2.sp,
               ),
             )
             if (inviteUrl != null) {
               Surface(
                 shape = RoundedCornerShape(8.dp),
-                color = Color(0x332A381D),
+                color = DarkOliveSecondary,
+                border = BorderStroke(1.dp, NaturalCardBorder),
                 modifier = Modifier.padding(top = 4.dp),
               ) {
                 Text(
                   text = inviteUrl ?: "",
                   fontSize = 10.sp,
-                  color = Color(0xFFDFE6C8),
+                  color = DarkOliveText,
                   maxLines = 1,
                   modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
                 )
@@ -232,7 +236,7 @@ fun InviteFriendsDialog(
             Text(
               "Generating secure friend invite link...",
               fontSize = 12.sp,
-              color = Color(0xFFDFE6C8),
+              color = DarkOliveTextSecondary,
             )
           }
         } else {
@@ -286,16 +290,16 @@ fun InviteFriendsDialog(
               }
             },
             shape = RoundedCornerShape(14.dp),
-            colors = ButtonDefaults.outlinedButtonColors(contentColor = Color(0xFFDFE6C8)),
-            border = BorderStroke(1.dp, Color(0x666B8349)),
+            colors = ButtonDefaults.outlinedButtonColors(contentColor = DarkOliveText),
+            border = BorderStroke(1.dp, NaturalCardBorder),
             modifier = Modifier
               .fillMaxWidth()
               .height(46.dp)
               .testTag("invite_sms_button"),
           ) {
-            Icon(Icons.Filled.Message, contentDescription = null, tint = Color(0xFFA5C34A), modifier = Modifier.size(18.dp))
+            Icon(Icons.Filled.Message, contentDescription = null, tint = NaturalPrimary, modifier = Modifier.size(18.dp))
             Spacer(modifier = Modifier.width(8.dp))
-            Text("Send by SMS", color = Color(0xFFF1F4E8), fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
+            Text("Send by SMS", color = DarkOliveText, fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
           }
 
           // 3. Share Another Way & Copy Link (PRD Section 1 & 12)
@@ -311,8 +315,8 @@ fun InviteFriendsDialog(
                 Toast.makeText(context, "Friend Request Link copied! 🌿", Toast.LENGTH_SHORT).show()
               },
               shape = RoundedCornerShape(14.dp),
-              colors = ButtonDefaults.outlinedButtonColors(contentColor = Color(0xFFBAC7A7)),
-              border = BorderStroke(1.dp, Color(0x666B8349)),
+              colors = ButtonDefaults.outlinedButtonColors(contentColor = DarkOliveText),
+              border = BorderStroke(1.dp, NaturalCardBorder),
               modifier = Modifier
                 .weight(1f)
                 .height(44.dp)
@@ -354,8 +358,8 @@ fun InviteFriendsDialog(
       OutlinedButton(
         onClick = onDismiss,
         shape = RoundedCornerShape(12.dp),
-        colors = ButtonDefaults.outlinedButtonColors(contentColor = Color(0xFFBAC7A7)),
-        border = BorderStroke(1.dp, Color(0x666B8349)),
+        colors = ButtonDefaults.outlinedButtonColors(contentColor = DarkOliveText),
+        border = BorderStroke(1.dp, NaturalCardBorder),
       ) {
         Text("Done", fontSize = 12.sp)
       }
